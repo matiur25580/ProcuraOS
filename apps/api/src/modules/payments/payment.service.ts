@@ -36,16 +36,12 @@ export async function scheduleSupplierPayment(org: string, actor: string, input:
   await session.withTransaction(async () => {
    const existing = await SupplierPayment.findOne({ organizationId: org, idempotencyKey: input.idempotencyKey }).session(session);
    if (existing) { assertIdempotent(existing, input); created = existing; return; }
-
-   // This write serializes allocations for one invoice. Concurrent transactions
-   // contend on the same invoice document and retry before computing the balance.
    const invoice = await SupplierInvoice.findOneAndUpdate(
     { _id: input.invoiceId, organizationId: org, status: "approved" },
     { $inc: { paymentAllocationVersion: 1 } },
     { new: true, session, runValidators: true },
    );
    if (!invoice) throw new PaymentError("Only an approved invoice can be scheduled for payment", 409);
-
    const commitments = await SupplierPayment.find({
     organizationId: org, invoiceId: invoice._id, status: { $in: ["scheduled", "paid"] },
    }).select("amountMinor").session(session).lean();
@@ -54,7 +50,6 @@ export async function scheduleSupplierPayment(org: string, actor: string, input:
    const remainingMinor = invoice.totalMinor - committedMinor;
    if (remainingMinor <= 0) throw new PaymentError("This invoice has no remaining payable balance", 409);
    if (input.amountMinor > remainingMinor) throw new PaymentError(`Payment exceeds the remaining invoice balance of ${remainingMinor} minor units`, 409);
-
    const docs = await SupplierPayment.create([{
     organizationId: org, invoiceId: invoice._id, invoiceNumber: invoice.invoiceNumber,
     supplierId: invoice.supplierId, purchaseOrderId: invoice.purchaseOrderId,
@@ -83,13 +78,16 @@ export async function scheduleSupplierPayment(org: string, actor: string, input:
 }
 export async function settleSupplierPayment(org: string, actor: string, id: string, externalReference: string, paidAt: string | undefined, meta: Meta) {
  if (!validId(id)) throw new PaymentError("Invalid payment identifier");
+ const settlementDate = paidAt === undefined ? new Date() : new Date(paidAt);
+ if (!Number.isFinite(settlementDate.getTime())) throw new PaymentError("Invalid settlement date");
+ if (settlementDate.getTime() > Date.now()) throw new PaymentError("Settlement date cannot be in the future");
  const session = await mongoose.startSession();
  let settled: InstanceType<typeof SupplierPayment> | null = null;
  try {
   await session.withTransaction(async () => {
    const payment = await SupplierPayment.findOneAndUpdate(
     { _id: id, organizationId: org, status: "scheduled" },
-    { $set: { status: "paid", externalReference, paidAt: paidAt ? new Date(paidAt) : new Date(), settledBy: actor } },
+    { $set: { status: "paid", externalReference, paidAt: settlementDate, settledBy: actor } },
     { new: true, runValidators: true, session },
    );
    if (!payment) throw new PaymentError("Only a scheduled payment can be marked as paid", 409);
