@@ -51,6 +51,13 @@ export async function matchStatementLine(org: string, actor: string, lineId: str
    await writeAudit(org, actor, "bank_statement_line.matched", updated.id, { paymentId: payment.id, transactionId: line.transactionId, amountMinor: line.amountMinor, currency: line.currency }, meta, session);
    matched = updated;
   });
+ } catch (error) {
+  // The unique tenant/payment index is the final concurrency guard when two
+  // different statement lines race to reconcile the same settled payment.
+  if (error && typeof error === "object" && "code" in error && error.code === 11000) {
+   throw new PaymentError("This payment is already reconciled to another statement line", 409);
+  }
+  throw error;
  } finally { await session.endSession(); }
  const result = matched as InstanceType<typeof BankStatementLine> | null;
  if (!result) throw new PaymentError("Reconciliation could not be completed", 409);
