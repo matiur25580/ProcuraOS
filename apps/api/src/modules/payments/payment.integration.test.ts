@@ -12,7 +12,7 @@ let replicaSet: MongoMemoryReplSet;
 let orgId: Types.ObjectId, userId: Types.ObjectId, invoiceId: Types.ObjectId;
 const meta = { ipAddress: "127.0.0.1", userAgent: "payment integration test" };
 let keySequence = 0;
-const scheduleInput = (overrides: Partial<{ amountMinor: number; paymentMethod: "bank_transfer" | "cash" | "card" | "other"; idempotencyKey: string }> = {}) => ({
+const scheduleInput = (overrides: Partial<{ amountMinor: number; paymentMethod: "bank_transfer" | "cash" | "card" | "other"; idempotencyKey: string; dueDate: string }> = {}) => ({
  invoiceId: invoiceId.toString(), amountMinor: 11800, paymentMethod: "bank_transfer" as const,
  idempotencyKey: `payment-test-key-${++keySequence}`, ...overrides,
 });
@@ -54,6 +54,16 @@ describe("supplier payment lifecycle", () => {
   expect(retry.id).toBe(first.id);
   await expect(scheduleSupplierPayment(orgId.toString(), userId.toString(), { ...input, amountMinor: 3000 }, meta))
    .rejects.toMatchObject({ statusCode: 409 });
+ });
+ it("rejects idempotency-key reuse when the requested due date changes", async () => {
+  const input = scheduleInput({ amountMinor: 2500, idempotencyKey: "retry-due-date-001", dueDate: "2026-12-01T10:00:00.000Z" });
+  const first = await scheduleSupplierPayment(orgId.toString(), userId.toString(), input, meta);
+  const retry = await scheduleSupplierPayment(orgId.toString(), userId.toString(), input, meta);
+  expect(retry.id).toBe(first.id);
+  await expect(scheduleSupplierPayment(orgId.toString(), userId.toString(), {
+   ...input, dueDate: "2026-12-02T10:00:00.000Z",
+  }, meta)).rejects.toMatchObject({ statusCode: 409 });
+  expect(await SupplierPayment.countDocuments({ organizationId: orgId, idempotencyKey: input.idempotencyKey })).toBe(1);
  });
  it("releases reserved balance when a scheduled allocation is cancelled or failed", async () => {
   const cancelled = await scheduleSupplierPayment(orgId.toString(), userId.toString(), scheduleInput({ amountMinor: 4500 }), meta);
