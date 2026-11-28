@@ -75,6 +75,16 @@ describe("supplier payment lifecycle", () => {
   expect(await AuditEvent.exists({ organizationId: orgId, action: "supplier_payment.settled", targetId: payment.id })).not.toBeNull();
   await expect(scheduleSupplierPayment(orgId.toString(), userId.toString(), scheduleInput({ amountMinor: 8001 }), meta)).rejects.toMatchObject({ statusCode: 409 });
  });
+ it("rejects invalid or future settlement dates without changing payment state or writing an audit event", async () => {
+  const payment = await scheduleSupplierPayment(orgId.toString(), userId.toString(), scheduleInput(), meta);
+  await expect(settleSupplierPayment(orgId.toString(), userId.toString(), payment.id, "UTR-FUTURE-001", new Date(Date.now() + 60_000).toISOString(), meta))
+   .rejects.toMatchObject({ statusCode: 400, message: "Settlement date cannot be in the future" });
+  await expect(settleSupplierPayment(orgId.toString(), userId.toString(), payment.id, "UTR-INVALID-001", "not-a-date", meta))
+   .rejects.toMatchObject({ statusCode: 400, message: "Invalid settlement date" });
+  const unchanged = await SupplierPayment.findById(payment.id);
+  expect(unchanged?.status).toBe("scheduled");
+  expect(await AuditEvent.countDocuments({ organizationId: orgId, action: "supplier_payment.settled", targetId: payment.id })).toBe(0);
+ });
  it("does not allow a payment to be settled twice or cancelled after settlement", async () => {
   const payment = await scheduleSupplierPayment(orgId.toString(), userId.toString(), scheduleInput(), meta);
   await settleSupplierPayment(orgId.toString(), userId.toString(), payment.id, "EXT-SETTLED-001", undefined, meta);
