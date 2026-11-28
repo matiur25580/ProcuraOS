@@ -15,8 +15,11 @@ async function audit(org: string, actor: string, action: string, id: string, met
   ...(meta.userAgent ? { userAgent: meta.userAgent } : {}),
  }], { session });
 }
-function assertIdempotent(existing: { invoiceId: Types.ObjectId; amountMinor: number; paymentMethod: string }, input: SchedulePaymentInput) {
- if (String(existing.invoiceId) !== input.invoiceId || existing.amountMinor !== input.amountMinor || existing.paymentMethod !== input.paymentMethod) {
+function assertIdempotent(existing: { invoiceId: Types.ObjectId; amountMinor: number; paymentMethod: string; requestedDueDate?: Date | null }, input: SchedulePaymentInput) {
+ const requestedDueDate = input.dueDate ? new Date(input.dueDate).getTime() : null;
+ const existingDueDate = existing.requestedDueDate?.getTime() ?? null;
+ if (String(existing.invoiceId) !== input.invoiceId || existing.amountMinor !== input.amountMinor ||
+  existing.paymentMethod !== input.paymentMethod || existingDueDate !== requestedDueDate) {
   throw new PaymentError("This idempotency key was already used for a different payment request", 409);
  }
 }
@@ -60,6 +63,7 @@ export async function scheduleSupplierPayment(org: string, actor: string, input:
     supplierId: invoice.supplierId, purchaseOrderId: invoice.purchaseOrderId,
     currency: invoice.currency, amountMinor: input.amountMinor, idempotencyKey: input.idempotencyKey,
     dueDate: input.dueDate ? new Date(input.dueDate) : invoice.dueDate,
+    requestedDueDate: input.dueDate ? new Date(input.dueDate) : null,
     paymentMethod: input.paymentMethod, recordedBy: actor,
    }], { session });
    const payment = docs[0];
