@@ -63,15 +63,46 @@ export async function submitSupplierInvoice(org: string, actor: string, input: S
 }
 export async function approveSupplierInvoice(org: string, actor: string, id: string, meta: Meta) {
  if (!validId(id)) throw new InvoiceError("Invalid supplier invoice identifier");
- const invoice = await SupplierInvoice.findOneAndUpdate({ _id: id, organizationId: org, status: "matched" }, { $set: { status: "approved", reviewedBy: actor, reviewedAt: new Date() } }, { new: true, runValidators: true });
- if (!invoice) throw new InvoiceError("Only a successfully matched invoice can be approved", 409);
- await audit(org, actor, "supplier_invoice.approved", invoice.id, { invoiceNumber: invoice.invoiceNumber, purchaseOrderNumber: invoice.purchaseOrderNumber, totalMinor: invoice.totalMinor, currency: invoice.currency }, meta);
- return invoice;
+ const session = await mongoose.startSession();
+ let approved: InstanceType<typeof SupplierInvoice> | null = null;
+ try {
+  await session.withTransaction(async () => {
+   const invoice = await SupplierInvoice.findOneAndUpdate(
+    { _id: id, organizationId: org, status: "matched" },
+    { $set: { status: "approved", reviewedBy: actor, reviewedAt: new Date() } },
+    { new: true, runValidators: true, session },
+   );
+   if (!invoice) throw new InvoiceError("Only a successfully matched invoice can be approved", 409);
+   await audit(org, actor, "supplier_invoice.approved", invoice.id, {
+    invoiceNumber: invoice.invoiceNumber, purchaseOrderNumber: invoice.purchaseOrderNumber,
+    totalMinor: invoice.totalMinor, currency: invoice.currency,
+   }, meta, session);
+   approved = invoice;
+  });
+ } finally { await session.endSession(); }
+ const result = approved as InstanceType<typeof SupplierInvoice> | null;
+ if (!result) throw new InvoiceError("Invoice approval could not be completed", 409);
+ return result;
 }
 export async function rejectSupplierInvoice(org: string, actor: string, id: string, reason: string, meta: Meta) {
  if (!validId(id)) throw new InvoiceError("Invalid supplier invoice identifier");
- const invoice = await SupplierInvoice.findOneAndUpdate({ _id: id, organizationId: org, status: { $in: ["matched", "needs_review"] } }, { $set: { status: "rejected", rejectionReason: reason, reviewedBy: actor, reviewedAt: new Date() } }, { new: true, runValidators: true });
- if (!invoice) throw new InvoiceError("Invoice was not found or has already been decided", 409);
- await audit(org, actor, "supplier_invoice.rejected", invoice.id, { invoiceNumber: invoice.invoiceNumber, reason, previousFindings: invoice.matchFindings.map(f => f.code) }, meta);
- return invoice;
+ const session = await mongoose.startSession();
+ let rejected: InstanceType<typeof SupplierInvoice> | null = null;
+ try {
+  await session.withTransaction(async () => {
+   const invoice = await SupplierInvoice.findOneAndUpdate(
+    { _id: id, organizationId: org, status: { $in: ["matched", "needs_review"] } },
+    { $set: { status: "rejected", rejectionReason: reason, reviewedBy: actor, reviewedAt: new Date() } },
+    { new: true, runValidators: true, session },
+   );
+   if (!invoice) throw new InvoiceError("Invoice was not found or has already been decided", 409);
+   await audit(org, actor, "supplier_invoice.rejected", invoice.id, {
+    invoiceNumber: invoice.invoiceNumber, reason, previousFindings: invoice.matchFindings.map(f => f.code),
+   }, meta, session);
+   rejected = invoice;
+  });
+ } finally { await session.endSession(); }
+ const result = rejected as InstanceType<typeof SupplierInvoice> | null;
+ if (!result) throw new InvoiceError("Invoice rejection could not be completed", 409);
+ return result;
 }

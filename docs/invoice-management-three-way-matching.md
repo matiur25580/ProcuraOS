@@ -28,5 +28,5 @@ Invoice numbers are unique within an organization. Rejected invoices do not cons
 ## Limitations
 - Exact price matching only; configurable tolerances, freight, discounts, withholding and tax jurisdiction rules are not implemented.
 - Attachments, malware scanning, OCR, supplier portal submission, payment execution, credit/debit notes and ERP integrations remain future work.
-- Invoice and audit records are currently written separately; add a transactional outbox / MongoDB transaction before high-volume production use.
+- Invoice submission, approval and rejection each write their corresponding audit event in the same MongoDB transaction as the invoice mutation. A failed audit write rolls back the related invoice state change.
 - Currency exponent metadata must replace the current two-decimal UI assumptions before zero- or three-decimal currencies are enabled.
