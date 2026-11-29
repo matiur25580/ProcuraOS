@@ -30,7 +30,7 @@ export const auditQuerySchema = z.object({
   action: z.string().trim().max(100).optional(),
   targetType: z.string().trim().max(80).optional(),
   outcome: z.enum(["success", "failure"]).optional(),
-  actorId: z.string().regex(/^[a-f\\d]{24}$/i).optional(),
+    actorId: z.string().regex(/^[a-f0-9]{24}$/i).optional(),
   from: z.string().datetime().optional(),
   to: z.string().datetime().optional(),
 }).strict().refine(value => !value.from || !value.to || value.from <= value.to, {
