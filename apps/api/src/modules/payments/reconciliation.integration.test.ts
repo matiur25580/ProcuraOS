@@ -45,6 +45,31 @@ describe("bank reconciliation and payment reporting", () => {
   const line = await importStatementLine(org.toString(), actor.toString(), { bankAccountLabel: "Operating", transactionId: "BANK-TX-002", transactionDate: new Date().toISOString(), amountMinor: 9999, currency: "INR", reference: "UTR-EXPECTED" }, meta);
   await expect(matchStatementLine(org.toString(), actor.toString(), line.id, payment.id, meta)).rejects.toBeInstanceOf(PaymentError);
  });
+ it("allows only one of two concurrent statement lines to reconcile the same payment", async () => {
+  const payment = await scheduleSupplierPayment(org.toString(), actor.toString(), {
+   invoiceId: invoice.toString(), amountMinor: 10000, idempotencyKey: "recon-payment-race-001", paymentMethod: "bank_transfer",
+  }, meta);
+  await settleSupplierPayment(org.toString(), actor.toString(), payment.id, "UTR-RACE-001", undefined, meta);
+  const base = {
+   bankAccountLabel: "Operating", transactionDate: new Date().toISOString(), amountMinor: 10000,
+   currency: "INR", reference: "UTR-RACE-001",
+  };
+  const [first, second] = await Promise.all([
+   importStatementLine(org.toString(), actor.toString(), { ...base, transactionId: "BANK-RACE-001" }, meta),
+   importStatementLine(org.toString(), actor.toString(), { ...base, transactionId: "BANK-RACE-002" }, meta),
+  ]);
+  const results = await Promise.allSettled([
+   matchStatementLine(org.toString(), actor.toString(), first.id, payment.id, meta),
+   matchStatementLine(org.toString(), actor.toString(), second.id, payment.id, meta),
+  ]);
+  expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+  const rejected = results.find(result => result.status === "rejected");
+  expect(rejected?.status).toBe("rejected");
+  if (rejected?.status === "rejected") expect(rejected.reason).toMatchObject({ statusCode: 409 });
+  expect(await BankStatementLine.countDocuments({ organizationId: org, matchedPaymentId: payment._id, status: "matched" })).toBe(1);
+  expect(await BankStatementLine.countDocuments({ organizationId: org, status: "unmatched" })).toBe(1);
+  expect(await AuditEvent.countDocuments({ organizationId: org, action: "bank_statement_line.matched" })).toBe(1);
+ });
  it("keeps financial totals separated by currency and reports overdue ageing", async () => {
   const payment = await scheduleSupplierPayment(org.toString(), actor.toString(), { invoiceId: invoice.toString(), amountMinor: 10000, idempotencyKey: "recon-payment-0002", paymentMethod: "cash" }, meta);
   await SupplierPayment.updateOne({ _id: payment.id }, { $set: { dueDate: new Date(Date.now() - 40 * 86400000) } });
