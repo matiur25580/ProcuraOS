@@ -243,8 +243,7 @@ export async function listAuditEvents(organizationId: string, filters: import(".
   if (filters.targetType) query.targetType = filters.targetType;
   if (filters.actorId) query.actorUserId = filters.actorId;
   if (filters.action) {
-    const escaped = filters.action.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    query.action = { $regex: escaped, $options: "i" };
+    query.action = filters.action;
   }
   if (filters.from || filters.to) {
     const createdAt: Record<string, Date> = {};
