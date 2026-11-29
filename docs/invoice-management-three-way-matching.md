@@ -25,8 +25,8 @@ All routes are mounted under /api/v1/invoices:
 
 Invoice numbers are unique within an organization. Rejected invoices do not consume cumulative billed quantity.
 
-## Limitations
+## Transaction and concurrency guarantees\n- Submissions increment a tenant-scoped purchase-order invoice sequence in the same transaction, serializing competing submissions for the same PO before cumulative quantity checks.\n- Approval and rejection use conditional status transitions inside a transaction; the matching audit event commits or rolls back with the decision. Concurrent decisions cannot both succeed.\n- The unique tenant/invoice-number index remains the final duplicate guard; duplicate-key races return HTTP 409.\n\n## Limitations
 - Exact price matching only; configurable tolerances, freight, discounts, withholding and tax jurisdiction rules are not implemented.
 - Attachments, malware scanning, OCR, supplier portal submission, payment execution, credit/debit notes and ERP integrations remain future work.
-- Invoice and audit records are currently written separately; add a transactional outbox / MongoDB transaction before high-volume production use.
+- Invoice submission, approval and rejection persist their state changes and audit events in MongoDB transactions. A durable outbox is still recommended if audit delivery is later moved to an external service.
 - Currency exponent metadata must replace the current two-decimal UI assumptions before zero- or three-decimal currencies are enabled.
