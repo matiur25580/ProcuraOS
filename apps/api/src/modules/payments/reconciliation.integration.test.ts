@@ -52,6 +52,20 @@ describe("bank reconciliation and payment reporting", () => {
   expect(report.currencies).toHaveLength(1);
   expect(report.currencies[0]).toMatchObject({ currency: "INR", scheduledMinor: 10000, overdueMinor: 10000, days31to60Minor: 10000 });
  });
+ it("reports approved invoice liabilities after paid allocations, including partial and scheduled amounts", async () => {
+  await SupplierInvoice.updateOne({ _id: invoice }, { $set: { dueDate: new Date(Date.now() - 40 * 86400000) } });
+  const paid = await scheduleSupplierPayment(org.toString(), actor.toString(), { invoiceId: invoice.toString(), amountMinor: 3000, idempotencyKey: "aging-paid-0001", paymentMethod: "bank_transfer" }, meta);
+  await settleSupplierPayment(org.toString(), actor.toString(), paid.id, "UTR-AGING-PAID", undefined, meta);
+  await scheduleSupplierPayment(org.toString(), actor.toString(), { invoiceId: invoice.toString(), amountMinor: 2000, idempotencyKey: "aging-scheduled-01", paymentMethod: "bank_transfer" }, meta);
+  const report = await getPaymentReport(org.toString());
+  expect(report.approvedInvoiceCount).toBe(1);
+  expect(report.currencies[0]).toMatchObject({ outstandingMinor: 7000, overdueMinor: 7000, days31to60Minor: 7000, scheduledAgainstOutstandingMinor: 2000 });
+ });
+ it("reports approved invoices without due dates separately instead of silently treating them as current", async () => {
+  await SupplierInvoice.updateOne({ _id: invoice }, { $unset: { dueDate: 1 } });
+  const report = await getPaymentReport(org.toString());
+  expect(report.currencies[0]).toMatchObject({ outstandingMinor: 10000, undatedOutstandingMinor: 10000, currentMinor: 0, overdueMinor: 0 });
+ });
  it("does not expose another tenant statement lines", async () => {
   await importStatementLine(org.toString(), actor.toString(), { bankAccountLabel: "Operating", transactionId: "BANK-TX-003", transactionDate: new Date().toISOString(), amountMinor: 10000, currency: "INR", reference: "UNMATCHED-1" }, meta);
   const other = await Organization.create({ name: "Other tenant", slug: "other-recon", createdBy: actor });
