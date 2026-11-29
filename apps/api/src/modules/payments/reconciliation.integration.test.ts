@@ -47,7 +47,7 @@ describe("bank reconciliation and payment reporting", () => {
  });
  it("keeps financial totals separated by currency and reports overdue ageing", async () => {
   const payment = await scheduleSupplierPayment(org.toString(), actor.toString(), { invoiceId: invoice.toString(), amountMinor: 10000, idempotencyKey: "recon-payment-0002", paymentMethod: "cash" }, meta);
-  await SupplierPayment.updateOne({ _id: payment.id }, { $set: { dueDate: new Date(Date.now() - 40 * 86400000) } });
+  await SupplierInvoice.updateOne({ _id: invoice }, { $set: { dueDate: new Date(Date.now() - 40 * 86400000) } });
   const report = await getPaymentReport(org.toString());
   expect(report.currencies).toHaveLength(1);
   expect(report.currencies[0]).toMatchObject({ currency: "INR", scheduledMinor: 10000, overdueMinor: 10000, days31to60Minor: 10000 });
