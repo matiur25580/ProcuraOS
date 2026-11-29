@@ -20,7 +20,12 @@ export function OrganizationAdminPage() {
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
-  const [events, setEvents] = useState<AuditEvent[]>([]);\n  const [auditPage, setAuditPage] = useState<AuditPage>({ limit: 30, hasMore: false, nextCursor: null });\n  const [auditAction, setAuditAction] = useState("");\n  const [auditTarget, setAuditTarget] = useState("");\n  const [auditOutcome, setAuditOutcome] = useState("");\n  const [auditBusy, setAuditBusy] = useState(false);
+  const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [auditPage, setAuditPage] = useState<AuditPage>({ limit: 30, hasMore: false, nextCursor: null });
+  const [auditAction, setAuditAction] = useState("");
+  const [auditTarget, setAuditTarget] = useState("");
+  const [auditOutcome, setAuditOutcome] = useState("");
+  const [auditBusy, setAuditBusy] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [mfaEnabled, setMfaEnabled] = useState(false);
   const [mfaSetup, setMfaSetup] = useState<MfaSetup | null>(null);
@@ -77,7 +82,9 @@ export function OrganizationAdminPage() {
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to load audit activity"); }
     finally { setAuditBusy(false); }
   }
-\n  async function saveOrganization(event: FormEvent) {
+
+
+  async function saveOrganization(event: FormEvent) {
     event.preventDefault(); setError(""); setNotice("");
     try {
       const stepUpToken = await requestStepUpToken(); if (!stepUpToken) return;
