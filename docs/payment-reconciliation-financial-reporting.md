@@ -11,7 +11,7 @@ This milestone adds tenant-scoped bank statement line registration, exact-match 
 - Imports and matches create audit events. Matching requires finance:pay and step-up verification.
 
 ## Reporting
-GET /payments/report returns payment totals grouped by currency, never a cross-currency grand total. Scheduled payables are separated into current and overdue amounts, with overdue ageing buckets of 1–30, 31–60 and 61+ days.
+GET /payments/report returns payment totals and approved-invoice payable exposure grouped by currency, never a cross-currency grand total. Payable outstanding is approved invoice total less paid allocations; scheduled allocations are shown separately as committed but not yet settled. Due-date ageing uses the remaining outstanding amount, with 1–30, 31–60 and 61+ day buckets. Approved invoices without a due date are reported separately as undated rather than being silently classified as current. Rejected and needs-review invoices are excluded. An overpaid amount is surfaced separately if historical data contains paid allocations above the invoice total.
 
 ## API
 - GET /reconciliation — list recent statement lines (finance:read).
@@ -22,4 +22,4 @@ GET /payments/report returns payment totals grouped by currency, never a cross-c
 ## Limitations
 - This is a controlled manual statement-entry workflow, not a bank feed or CSV importer.
 - Only exact one-to-one settlement matches are supported; partial payments, fees, FX conversions and split transactions need a separate design.
-- The reporting endpoint reports recorded payment rows. It does not yet calculate all approved-but-unscheduled invoice liabilities.
+- The report includes approved invoice liabilities, including approved invoices with no payment schedule. It is a snapshot of current records and does not replace a general-ledger close or accrual accounting process.
