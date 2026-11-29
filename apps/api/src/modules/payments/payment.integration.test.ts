@@ -12,7 +12,7 @@ let replicaSet: MongoMemoryReplSet;
 let orgId: Types.ObjectId, userId: Types.ObjectId, invoiceId: Types.ObjectId;
 const meta = { ipAddress: "127.0.0.1", userAgent: "payment integration test" };
 let keySequence = 0;
-const scheduleInput = (overrides: Partial<{ amountMinor: number; paymentMethod: "bank_transfer" | "cash" | "card" | "other"; idempotencyKey: string }> = {}) => ({
+const scheduleInput = (overrides: Partial<{ amountMinor: number; paymentMethod: "bank_transfer" | "cash" | "card" | "other"; idempotencyKey: string; dueDate: string }> = {}) => ({
  invoiceId: invoiceId.toString(), amountMinor: 11800, paymentMethod: "bank_transfer" as const,
  idempotencyKey: `payment-test-key-${++keySequence}`, ...overrides,
 });
@@ -55,6 +55,16 @@ describe("supplier payment lifecycle", () => {
   await expect(scheduleSupplierPayment(orgId.toString(), userId.toString(), { ...input, amountMinor: 3000 }, meta))
    .rejects.toMatchObject({ statusCode: 409 });
  });
+ it("rejects idempotency-key reuse when the requested due date changes", async () => {
+  const input = scheduleInput({ amountMinor: 2500, idempotencyKey: "retry-due-date-001", dueDate: "2026-12-01T10:00:00.000Z" });
+  const first = await scheduleSupplierPayment(orgId.toString(), userId.toString(), input, meta);
+  const retry = await scheduleSupplierPayment(orgId.toString(), userId.toString(), input, meta);
+  expect(retry.id).toBe(first.id);
+  await expect(scheduleSupplierPayment(orgId.toString(), userId.toString(), {
+   ...input, dueDate: "2026-12-02T10:00:00.000Z",
+  }, meta)).rejects.toMatchObject({ statusCode: 409 });
+  expect(await SupplierPayment.countDocuments({ organizationId: orgId, idempotencyKey: input.idempotencyKey })).toBe(1);
+ });
  it("releases reserved balance when a scheduled allocation is cancelled or failed", async () => {
   const cancelled = await scheduleSupplierPayment(orgId.toString(), userId.toString(), scheduleInput({ amountMinor: 4500 }), meta);
   await cancelSupplierPayment(orgId.toString(), userId.toString(), cancelled.id, meta);
@@ -74,6 +84,16 @@ describe("supplier payment lifecycle", () => {
   expect(settled.paidAt).toBeInstanceOf(Date);
   expect(await AuditEvent.exists({ organizationId: orgId, action: "supplier_payment.settled", targetId: payment.id })).not.toBeNull();
   await expect(scheduleSupplierPayment(orgId.toString(), userId.toString(), scheduleInput({ amountMinor: 8001 }), meta)).rejects.toMatchObject({ statusCode: 409 });
+ });
+ it("rejects invalid or future settlement dates without changing payment state or writing an audit event", async () => {
+  const payment = await scheduleSupplierPayment(orgId.toString(), userId.toString(), scheduleInput(), meta);
+  await expect(settleSupplierPayment(orgId.toString(), userId.toString(), payment.id, "UTR-FUTURE-001", new Date(Date.now() + 60_000).toISOString(), meta))
+   .rejects.toMatchObject({ statusCode: 400, message: "Settlement date cannot be in the future" });
+  await expect(settleSupplierPayment(orgId.toString(), userId.toString(), payment.id, "UTR-INVALID-001", "not-a-date", meta))
+   .rejects.toMatchObject({ statusCode: 400, message: "Invalid settlement date" });
+  const unchanged = await SupplierPayment.findById(payment.id);
+  expect(unchanged?.status).toBe("scheduled");
+  expect(await AuditEvent.countDocuments({ organizationId: orgId, action: "supplier_payment.settled", targetId: payment.id })).toBe(0);
  });
  it("does not allow a payment to be settled twice or cancelled after settlement", async () => {
   const payment = await scheduleSupplierPayment(orgId.toString(), userId.toString(), scheduleInput(), meta);

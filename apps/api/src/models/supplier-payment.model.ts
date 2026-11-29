@@ -10,6 +10,7 @@ const schema = new Schema({
  amountMinor: { type: Number, required: true, min: 1, max: Number.MAX_SAFE_INTEGER },
  idempotencyKey: { type: String, required: true, trim: true, minlength: 8, maxlength: 120 },
  dueDate: { type: Date, default: null },
+ requestedDueDate: { type: Date, default: null },
  status: { type: String, enum: ["scheduled", "paid", "failed", "cancelled"], default: "scheduled", index: true },
  paymentMethod: { type: String, enum: ["bank_transfer", "cash", "card", "other"], required: true },
  externalReference: { type: String, trim: true, maxlength: 120, default: "" },
