@@ -1,0 +1,13 @@
+import { Router } from "express";
+import { authenticate } from "../../middleware/authenticate.js";
+import { requirePermission } from "../../middleware/authorize.js";
+import { requireStepUp } from "../../middleware/require-step-up.js";
+import { validateBody } from "../../middleware/validate.js";
+import { listDisputesController, openDisputeController, resolveDisputeController, supplierResponseController } from "./dispute.controller.js";
+import { openDisputeSchema, resolveDisputeSchema, supplierResponseSchema } from "./dispute.schemas.js";
+export const invoiceDisputeRouter = Router();
+invoiceDisputeRouter.use(authenticate);
+invoiceDisputeRouter.get("/", requirePermission("finance:read"), listDisputesController);
+invoiceDisputeRouter.post("/", requirePermission("finance:approve"), requireStepUp, validateBody(openDisputeSchema), openDisputeController);
+invoiceDisputeRouter.post("/:disputeId/supplier-response", requirePermission("procurement:write"), validateBody(supplierResponseSchema), supplierResponseController);
+invoiceDisputeRouter.post("/:disputeId/resolve", requirePermission("finance:approve"), requireStepUp, validateBody(resolveDisputeSchema), resolveDisputeController);
