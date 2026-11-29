@@ -2,6 +2,7 @@ import mongoose, { Types } from "mongoose";
 import { AuditEvent } from "../../models/audit-event.model.js";
 import { BankStatementLine } from "../../models/bank-statement-line.model.js";
 import { SupplierPayment } from "../../models/supplier-payment.model.js";
+import { SupplierInvoice } from "../../models/supplier-invoice.model.js";
 import type { ImportStatementLineInput } from "./reconciliation.schemas.js";
 import { PaymentError } from "./payment.service.js";
 type Meta = { ipAddress?: string; userAgent?: string };
