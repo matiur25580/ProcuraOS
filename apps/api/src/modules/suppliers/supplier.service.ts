@@ -178,6 +178,7 @@ export async function updateQuotationStatus(org: string, actor: string, rfqId: s
   } finally {
     await session.endSession();
   }
-  if (!result) throw new SupplierWorkflowError("Quotation decision could not be completed", 409);
-  return result;
+  const decided = result as InstanceType<typeof Quotation> | null;
+  if (!decided) throw new SupplierWorkflowError("Quotation decision could not be completed", 409);
+  return decided;
 }
