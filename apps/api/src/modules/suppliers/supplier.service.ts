@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { Types } from "mongoose";
+import mongoose, { Types } from "mongoose";
 import { AuditEvent } from "../../models/audit-event.model.js";
 import { Quotation } from "../../models/quotation.model.js";
 import { Requisition } from "../../models/requisition.model.js";
@@ -12,9 +12,11 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 export class SupplierWorkflowError extends Error {
   constructor(message: string, readonly statusCode = 400) { super(message); this.name = "SupplierWorkflowError"; }
 }
-async function audit(org: string, actor: string | null, action: string, type: string, id: string, metadata: Record<string, unknown>, meta: Meta = {}) {
-  await AuditEvent.create({ organizationId: org, actorUserId: actor, action, targetType: type, targetId: id, metadata,
-    ...(meta.ipAddress ? { ipAddress: meta.ipAddress } : {}), ...(meta.userAgent ? { userAgent: meta.userAgent } : {}) });
+async function audit(org: string, actor: string | null, action: string, type: string, id: string, metadata: Record<string, unknown>, meta: Meta = {}, session?: mongoose.ClientSession) {
+  const event = { organizationId: org, actorUserId: actor, action, targetType: type, targetId: id, metadata,
+    ...(meta.ipAddress ? { ipAddress: meta.ipAddress } : {}), ...(meta.userAgent ? { userAgent: meta.userAgent } : {}) };
+  if (session) await AuditEvent.create([event], { session });
+  else await AuditEvent.create(event);
 }
 export async function createSupplier(org: string, actor: string, input: CreateSupplierInput, meta: Meta) {
   if (await Supplier.exists({ organizationId: org, taxId: input.taxId.toUpperCase() })) throw new SupplierWorkflowError("A supplier with this tax identifier already exists", 409);
@@ -131,16 +133,52 @@ export async function submitQuotation(input: SubmitQuotationInput, meta: Meta) {
 }
 export async function updateQuotationStatus(org: string, actor: string, rfqId: string, quoteId: string, status: "shortlisted" | "awarded" | "rejected", meta: Meta) {
   if (!validId(rfqId) || !validId(quoteId)) throw new SupplierWorkflowError("Invalid RFQ or quotation identifier", 400);
-  const rfq = await Rfq.findOne({ _id: rfqId, organizationId: org, status: "closed" });
-  if (!rfq) throw new SupplierWorkflowError("Close the RFQ before evaluating or awarding quotations", 409);
-  const quote = await Quotation.findOne({ _id: quoteId, rfqId, organizationId: org });
-  if (!quote) throw new SupplierWorkflowError("Quotation was not found", 404);
-  if (status === "awarded") {
-    const claimed = await Rfq.updateOne({ _id: rfqId, organizationId: org, status: "closed" }, { $set: { status: "awarded" } });
-    if (claimed.modifiedCount !== 1) throw new SupplierWorkflowError("RFQ has already been awarded", 409);
-    await Quotation.updateMany({ organizationId: org, rfqId }, { $set: { status: "rejected" } });
+  const session = await mongoose.startSession();
+  let result: InstanceType<typeof Quotation> | null = null;
+  try {
+    await session.withTransaction(async () => {
+      const rfq = await Rfq.findOne({ _id: rfqId, organizationId: org, status: "closed" }).session(session);
+      if (!rfq) throw new SupplierWorkflowError("Close the RFQ before evaluating or awarding quotations", 409);
+      const eligibleStatuses = status === "shortlisted" ? ["submitted"] : ["submitted", "shortlisted"];
+      const quote = await Quotation.findOne({
+        _id: quoteId, rfqId, organizationId: org, status: { $in: eligibleStatuses },
+      }).session(session);
+      if (!quote) throw new SupplierWorkflowError("Quotation was not found or has already been decided", 409);
+
+      if (status === "awarded") {
+        const existingAward = await Quotation.exists({ organizationId: org, rfqId, status: "awarded" }).session(session);
+        if (existingAward) throw new SupplierWorkflowError("RFQ already has an awarded quotation", 409);
+        const claimed = await Rfq.updateOne(
+          { _id: rfqId, organizationId: org, status: "closed" },
+          { $set: { status: "awarded" } },
+          { session },
+        );
+        if (claimed.modifiedCount !== 1) throw new SupplierWorkflowError("RFQ has already been awarded", 409);
+        await Quotation.updateMany(
+          { organizationId: org, rfqId, _id: { $ne: quote._id }, status: { $in: ["submitted", "shortlisted"] } },
+          { $set: { status: "rejected" } },
+          { session },
+        );
+      }
+
+      const updated = await Quotation.findOneAndUpdate(
+        { _id: quote._id, rfqId, organizationId: org, status: { $in: eligibleStatuses } },
+        { $set: { status } },
+        { new: true, runValidators: true, session },
+      );
+      if (!updated) throw new SupplierWorkflowError("Quotation changed while its decision was being recorded", 409);
+      await audit(
+        org, actor, status === "awarded" ? "quotation.awarded" : "quotation." + status,
+        "quotation", quote.id,
+        { rfqId, supplierId: quote.supplierId.toString(), totalMinor: quote.totalMinor },
+        meta, session,
+      );
+      result = updated;
+    });
+  } finally {
+    await session.endSession();
   }
-  const updated = await Quotation.findOneAndUpdate({ _id: quoteId, rfqId, organizationId: org }, { $set: { status } }, { new: true });
-  await audit(org, actor, status === "awarded" ? "quotation.awarded" : "quotation." + status, "quotation", quote.id, { rfqId, supplierId: quote.supplierId.toString(), totalMinor: quote.totalMinor }, meta);
-  return updated;
+  const decided = result as InstanceType<typeof Quotation> | null;
+  if (!decided) throw new SupplierWorkflowError("Quotation decision could not be completed", 409);
+  return decided;
 }
