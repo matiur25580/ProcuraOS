@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import mongoose, { Types } from "mongoose";
+import mongoose from "mongoose";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { AuditEvent } from "../../models/audit-event.model.js";
 import { Organization } from "../../models/organization.model.js";
