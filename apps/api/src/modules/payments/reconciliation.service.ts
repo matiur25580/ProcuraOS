@@ -57,26 +57,52 @@ export async function matchStatementLine(org: string, actor: string, lineId: str
  return result;
 }
 export async function getPaymentReport(org: string) {
- const payments = await SupplierPayment.find({ organizationId: org }).select("amountMinor currency status dueDate paidAt").lean();
+ const [payments, invoices] = await Promise.all([
+  SupplierPayment.find({ organizationId: org }).select("invoiceId amountMinor currency status dueDate paidAt").lean(),
+  SupplierInvoice.find({ organizationId: org, status: "approved" }).select("totalMinor currency dueDate").lean(),
+ ]);
  const now = Date.now();
- const buckets = new Map<string, { scheduledMinor: number; paidMinor: number; failedMinor: number; cancelledMinor: number; overdueMinor: number; currentMinor: number; days1to30Minor: number; days31to60Minor: number; days61PlusMinor: number; counts: number }>();
+ const buckets = new Map<string, { scheduledMinor: number; paidMinor: number; failedMinor: number; cancelledMinor: number; overdueMinor: number; currentMinor: number; days1to30Minor: number; days31to60Minor: number; days61PlusMinor: number; counts: number; approvedInvoiceCount: number; outstandingMinor: number; scheduledAgainstOutstandingMinor: number; undatedOutstandingMinor: number; overpaidMinor: number }>();
+ const getBucket = (currency: string) => buckets.get(currency) ?? { scheduledMinor: 0, paidMinor: 0, failedMinor: 0, cancelledMinor: 0, overdueMinor: 0, currentMinor: 0, days1to30Minor: 0, days31to60Minor: 0, days61PlusMinor: 0, counts: 0, approvedInvoiceCount: 0, outstandingMinor: 0, scheduledAgainstOutstandingMinor: 0, undatedOutstandingMinor: 0, overpaidMinor: 0 };
+ const allocations = new Map<string, { paid: number; scheduled: number }>();
  for (const payment of payments) {
-  const row = buckets.get(payment.currency) ?? { scheduledMinor: 0, paidMinor: 0, failedMinor: 0, cancelledMinor: 0, overdueMinor: 0, currentMinor: 0, days1to30Minor: 0, days31to60Minor: 0, days61PlusMinor: 0, counts: 0 };
+  const row = getBucket(payment.currency);
   row.counts++;
-  if (payment.status === "scheduled") {
-   row.scheduledMinor += payment.amountMinor;
-   const due = payment.dueDate?.getTime();
-   if (due !== undefined && due < now) {
-    row.overdueMinor += payment.amountMinor;
-    const age = Math.floor((now - due) / 86400000);
-    if (age <= 30) row.days1to30Minor += payment.amountMinor;
-    else if (age <= 60) row.days31to60Minor += payment.amountMinor;
-    else row.days61PlusMinor += payment.amountMinor;
-   } else row.currentMinor += payment.amountMinor;
-  } else if (payment.status === "paid") row.paidMinor += payment.amountMinor;
+  if (payment.status === "scheduled") row.scheduledMinor += payment.amountMinor;
+  else if (payment.status === "paid") row.paidMinor += payment.amountMinor;
   else if (payment.status === "failed") row.failedMinor += payment.amountMinor;
   else row.cancelledMinor += payment.amountMinor;
+  const key = String(payment.invoiceId);
+  const allocation = allocations.get(key) ?? { paid: 0, scheduled: 0 };
+  if (payment.status === "paid") allocation.paid += payment.amountMinor;
+  if (payment.status === "scheduled") allocation.scheduled += payment.amountMinor;
+  allocations.set(key, allocation);
   buckets.set(payment.currency, row);
  }
- return { generatedAt: new Date().toISOString(), totalPaymentRecords: payments.length, currencies: [...buckets.entries()].map(([currency, totals]) => ({ currency, ...totals })) };
+ for (const invoice of invoices) {
+  const row = getBucket(invoice.currency);
+  const allocation = allocations.get(String(invoice._id)) ?? { paid: 0, scheduled: 0 };
+  if (!Number.isSafeInteger(invoice.totalMinor) || !Number.isSafeInteger(allocation.paid) || !Number.isSafeInteger(allocation.scheduled)) {
+   throw new PaymentError("Payables report contains values outside safe monetary precision", 409);
+  }
+  row.approvedInvoiceCount++;
+  const remaining = invoice.totalMinor - allocation.paid;
+  if (remaining < 0) row.overpaidMinor += Math.abs(remaining);
+  const outstanding = Math.max(0, remaining);
+  row.outstandingMinor += outstanding;
+  row.scheduledAgainstOutstandingMinor += Math.min(outstanding, allocation.scheduled);
+  if (outstanding > 0) {
+   const due = invoice.dueDate?.getTime();
+   if (due === undefined || due === null) row.undatedOutstandingMinor += outstanding;
+   else if (due < now) {
+    row.overdueMinor += outstanding;
+    const age = Math.floor((now - due) / 86400000);
+    if (age <= 30) row.days1to30Minor += outstanding;
+    else if (age <= 60) row.days31to60Minor += outstanding;
+    else row.days61PlusMinor += outstanding;
+   } else row.currentMinor += outstanding;
+  }
+  buckets.set(invoice.currency, row);
+ }
+ return { generatedAt: new Date().toISOString(), totalPaymentRecords: payments.length, approvedInvoiceCount: invoices.length, currencies: [...buckets.entries()].map(([currency, totals]) => ({ currency, ...totals })) };
 }
