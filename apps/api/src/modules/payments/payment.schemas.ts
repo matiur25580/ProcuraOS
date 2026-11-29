@@ -9,7 +9,7 @@ export const schedulePaymentSchema = z.object({
 }).strict();
 export const settlePaymentSchema = z.object({
  externalReference: z.string().trim().min(3).max(120),
- paidAt: z.string().datetime({ offset: true }).optional(),
+ paidAt: z.string().datetime({ offset: true }).optional().refine(value => !value || new Date(value).getTime() <= Date.now(), "Settlement date cannot be in the future"),
 }).strict();
 export const failPaymentSchema = z.object({
  reason: z.string().trim().min(5).max(500),
