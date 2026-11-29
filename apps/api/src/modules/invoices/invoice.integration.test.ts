@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import mongoose, { Types } from "mongoose";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { AuditEvent } from "../../models/audit-event.model.js";
@@ -209,5 +209,52 @@ describe("supplier invoice integration", () => {
     await expect(approveSupplierInvoice(other.organization.id, other.user.id, invoice.id, metadata))
       .rejects.toMatchObject({ statusCode: 409 });
     expect((await SupplierInvoice.findById(invoice.id))?.status).toBe("matched");
+  });
+
+  it("rolls back approval when its audit event cannot be written", async () => {
+    const fixture = await createFixture("approval-rollback");
+    const invoice = await submitSupplierInvoice(
+      fixture.organization.id, fixture.user.id,
+      invoiceInput(fixture.order._id, fixture.itemId, "INV-APPROVAL-ROLLBACK"), metadata,
+    );
+    vi.spyOn(AuditEvent, "create").mockRejectedValueOnce(new Error("audit store unavailable"));
+
+    await expect(approveSupplierInvoice(fixture.organization.id, fixture.user.id, invoice.id, metadata))
+      .rejects.toThrow("audit store unavailable");
+    expect((await SupplierInvoice.findById(invoice.id))?.status).toBe("matched");
+    expect(await AuditEvent.countDocuments({ targetId: invoice.id, action: "supplier_invoice.approved" })).toBe(0);
+    vi.restoreAllMocks();
+  });
+
+  it("rolls back rejection when its audit event cannot be written", async () => {
+    const fixture = await createFixture("rejection-rollback");
+    const invoice = await submitSupplierInvoice(
+      fixture.organization.id, fixture.user.id,
+      invoiceInput(fixture.order._id, fixture.itemId, "INV-REJECTION-ROLLBACK"), metadata,
+    );
+    vi.spyOn(AuditEvent, "create").mockRejectedValueOnce(new Error("audit store unavailable"));
+
+    await expect(rejectSupplierInvoice(fixture.organization.id, fixture.user.id, invoice.id, "Invalid supporting evidence", metadata))
+      .rejects.toThrow("audit store unavailable");
+    expect((await SupplierInvoice.findById(invoice.id))?.status).toBe("matched");
+    expect(await AuditEvent.countDocuments({ targetId: invoice.id, action: "supplier_invoice.rejected" })).toBe(0);
+    vi.restoreAllMocks();
+  });
+
+  it("allows only one concurrent approval decision and records one audit event", async () => {
+    const fixture = await createFixture("concurrent-approval");
+    const invoice = await submitSupplierInvoice(
+      fixture.organization.id, fixture.user.id,
+      invoiceInput(fixture.order._id, fixture.itemId, "INV-CONCURRENT-APPROVAL"), metadata,
+    );
+    const decisions = await Promise.allSettled([
+      approveSupplierInvoice(fixture.organization.id, fixture.user.id, invoice.id, metadata),
+      approveSupplierInvoice(fixture.organization.id, fixture.user.id, invoice.id, metadata),
+    ]);
+
+    expect(decisions.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(decisions.filter((result) => result.status === "rejected")).toHaveLength(1);
+    expect((await SupplierInvoice.findById(invoice.id))?.status).toBe("approved");
+    expect(await AuditEvent.countDocuments({ targetId: invoice.id, action: "supplier_invoice.approved" })).toBe(1);
   });
 });
