@@ -22,3 +22,18 @@ export const updateMemberSchema = z.object({
 
 export type CreateInvitationInput = z.infer<typeof createInvitationSchema>;
 export type UpdateMemberInput = z.infer<typeof updateMemberSchema>;
+
+
+export const auditQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  cursor: z.string().max(500).optional(),
+  action: z.string().trim().max(100).optional(),
+  targetType: z.string().trim().max(80).optional(),
+  outcome: z.enum(["success", "failure"]).optional(),
+  actorId: z.string().regex(/^[a-f\\d]{24}$/i).optional(),
+  from: z.string().datetime().optional(),
+  to: z.string().datetime().optional(),
+}).strict().refine(value => !value.from || !value.to || value.from <= value.to, {
+  message: "The from date must be earlier than or equal to the to date",
+});
+export type AuditQuery = z.infer<typeof auditQuerySchema>;
