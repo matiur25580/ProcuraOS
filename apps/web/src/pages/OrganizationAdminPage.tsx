@@ -6,7 +6,8 @@ import { useAuth } from "../auth/AuthContext";
 
 type Member = { membershipId: string; userId: string; name: string; email: string; role: string; status: "active" | "suspended"; accountStatus: string; joinedAt: string };
 type Invitation = { id: string; email: string; role: string; expiresAt: string; createdAt: string };
-type AuditEvent = { id: string; action: string; outcome: "success" | "failure"; targetType: string; targetId: string | null; metadata: Record<string, unknown>; actor: { id: string; name: string; email: string } | null; createdAt: string };\ntype AuditPage = { limit: number; hasMore: boolean; nextCursor: string | null };
+type AuditEvent = { id: string; action: string; outcome: "success" | "failure"; targetType: string; targetId: string | null; metadata: Record<string, unknown>; actor: { id: string; name: string; email: string } | null; createdAt: string };
+type AuditPage = { limit: number; hasMore: boolean; nextCursor: string | null };
 type Session = { id: string; current: boolean; userAgent: string; ipAddress: string | null; createdAt: string; expiresAt: string };
 type Organization = { id: string; name: string; slug: string; status: string };
 type MfaSetup = { secret: string; otpauthUrl: string };
