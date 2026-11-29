@@ -87,13 +87,16 @@ export async function scheduleSupplierPayment(org: string, actor: string, input:
 }
 export async function settleSupplierPayment(org: string, actor: string, id: string, externalReference: string, paidAt: string | undefined, meta: Meta) {
  if (!validId(id)) throw new PaymentError("Invalid payment identifier");
+ const settlementDate = paidAt === undefined ? new Date() : new Date(paidAt);
+ if (!Number.isFinite(settlementDate.getTime())) throw new PaymentError("Invalid settlement date");
+ if (settlementDate.getTime() > Date.now()) throw new PaymentError("Settlement date cannot be in the future");
  const session = await mongoose.startSession();
  let settled: InstanceType<typeof SupplierPayment> | null = null;
  try {
   await session.withTransaction(async () => {
    const payment = await SupplierPayment.findOneAndUpdate(
     { _id: id, organizationId: org, status: "scheduled" },
-    { $set: { status: "paid", externalReference, paidAt: paidAt ? new Date(paidAt) : new Date(), settledBy: actor } },
+    { $set: { status: "paid", externalReference, paidAt: settlementDate, settledBy: actor } },
     { new: true, runValidators: true, session },
    );
    if (!payment) throw new PaymentError("Only a scheduled payment can be marked as paid", 409);
