@@ -53,10 +53,9 @@ export async function createPurchaseOrderFromAward(org: string, actor: string, i
 export async function approvePurchaseOrder(org: string, actor: string, id: string, meta: Meta) {
   if (!validId(id)) throw new PurchaseOrderError("Invalid purchase order identifier", 400);
   const session = await mongoose.startSession();
-  let approved: Awaited<ReturnType<typeof PurchaseOrder.findOneAndUpdate>> = null;
   try {
     await session.withTransaction(async () => {
-      approved = await PurchaseOrder.findOneAndUpdate(
+      const approved = await PurchaseOrder.findOneAndUpdate(
         { _id: id, organizationId: org, status: "pending_approval" },
         { $set: { status: "approved", approvedBy: actor, approvedAt: new Date() } },
         { new: true, runValidators: true, session },
@@ -64,16 +63,15 @@ export async function approvePurchaseOrder(org: string, actor: string, id: strin
       if (!approved) throw new PurchaseOrderError("Pending purchase order was not found or has already been decided", 409);
       await audit(org, actor, "purchase_order.approved", "purchase_order", approved.id, { poNumber: approved.poNumber, totalMinor: approved.totalMinor }, meta, session);
     });
-    return approved!;
+    return await PurchaseOrder.findOne({ _id: id, organizationId: org });
   } finally { await session.endSession(); }
 }
 export async function issuePurchaseOrder(org: string, actor: string, id: string, meta: Meta) {
   if (!validId(id)) throw new PurchaseOrderError("Invalid purchase order identifier", 400);
   const session = await mongoose.startSession();
-  let issued: Awaited<ReturnType<typeof PurchaseOrder.findOneAndUpdate>> = null;
   try {
     await session.withTransaction(async () => {
-      issued = await PurchaseOrder.findOneAndUpdate(
+      const issued = await PurchaseOrder.findOneAndUpdate(
         { _id: id, organizationId: org, status: "approved" },
         { $set: { status: "issued", issuedBy: actor, issuedAt: new Date() } },
         { new: true, runValidators: true, session },
@@ -81,13 +79,13 @@ export async function issuePurchaseOrder(org: string, actor: string, id: string,
       if (!issued) throw new PurchaseOrderError("Only an approved purchase order can be issued", 409);
       await audit(org, actor, "purchase_order.issued", "purchase_order", issued.id, { poNumber: issued.poNumber }, meta, session);
     });
-    return issued!;
+    return await PurchaseOrder.findOne({ _id: id, organizationId: org });
   } finally { await session.endSession(); }
 }
 export async function receiveGoods(org: string, actor: string, id: string, input: ReceiveGoodsInput, meta: Meta) {
   if (!validId(id)) throw new PurchaseOrderError("Invalid purchase order identifier", 400);
   const session = await mongoose.startSession();
-  let result: { order: NonNullable<Awaited<ReturnType<typeof PurchaseOrder.findOne>>>; receipt: NonNullable<NonNullable<Awaited<ReturnType<typeof PurchaseOrder.findOne>>>["receipts"][number] > } | null = null;
+  const newReceiptNumber = receiptNumber();
   try {
     await session.withTransaction(async () => {
       const order = await PurchaseOrder.findOne({ _id: id, organizationId: org, status: { $in: ["issued", "partially_received"] } }).session(session);
@@ -101,14 +99,16 @@ export async function receiveGoods(org: string, actor: string, id: string, input
         if (line.receivedQuantity + received.quantity > line.quantity) throw new PurchaseOrderError("Receipt quantity exceeds the outstanding ordered quantity for " + line.description, 409);
       }
       for (const received of input.items) order.items.id(received.orderItemId)!.receivedQuantity += received.quantity;
-      order.receipts.push({ receiptNumber: receiptNumber(), items: input.items, receivedBy: actor, receivedAt: new Date(), notes: input.notes } as never);
+      order.receipts.push({ receiptNumber: newReceiptNumber, items: input.items, receivedBy: actor, receivedAt: new Date(), notes: input.notes } as never);
       order.status = order.items.every((line) => line.receivedQuantity === line.quantity) ? "received" : "partially_received";
       await order.save({ session });
-      const receipt = order.receipts[order.receipts.length - 1]!;
-      await audit(org, actor, "goods_receipt.recorded", "purchase_order", order.id, { poNumber: order.poNumber, receiptNumber: receipt.receiptNumber, status: order.status, items: input.items.map((item) => ({ orderItemId: item.orderItemId, quantity: item.quantity })) }, meta, session);
-      result = { order, receipt };
+      await audit(org, actor, "goods_receipt.recorded", "purchase_order", order.id, { poNumber: order.poNumber, receiptNumber: newReceiptNumber, status: order.status, items: input.items.map((item) => ({ orderItemId: item.orderItemId, quantity: item.quantity })) }, meta, session);
     });
-    return result!;
+    const order = await PurchaseOrder.findOne({ _id: id, organizationId: org });
+    if (!order) throw new PurchaseOrderError("Purchase order disappeared after goods receipt", 500);
+    const receipt = order.receipts.find((entry) => entry.receiptNumber === newReceiptNumber);
+    if (!receipt) throw new PurchaseOrderError("Goods receipt was not found after commit", 500);
+    return { order, receipt };
   } catch (error) {
     if (error instanceof Error && error.name === "VersionError") throw new PurchaseOrderError("Another receipt was recorded concurrently. Refresh the order and retry.", 409);
     throw error;
@@ -117,7 +117,6 @@ export async function receiveGoods(org: string, actor: string, id: string, input
 export async function recordPurchaseOrderRevision(org: string, actor: string, id: string, reason: string, meta: Meta) {
   if (!validId(id)) throw new PurchaseOrderError("Invalid purchase order identifier", 400);
   const session = await mongoose.startSession();
-  let revised: Awaited<ReturnType<typeof PurchaseOrder.findOne>> = null;
   try {
     await session.withTransaction(async () => {
       const order = await PurchaseOrder.findOne({ _id: id, organizationId: org, status: { $in: ["pending_approval", "approved"] } }).session(session);
@@ -127,9 +126,8 @@ export async function recordPurchaseOrderRevision(org: string, actor: string, id
       order.revision = revision; order.status = "pending_approval"; order.approvedBy = null; order.approvedAt = null;
       await order.save({ session });
       await audit(org, actor, "purchase_order.revised", "purchase_order", order.id, { poNumber: order.poNumber, revision, reason }, meta, session);
-      revised = order;
     });
-    return revised!;
+    return await PurchaseOrder.findOne({ _id: id, organizationId: org });
   } catch (error) {
     if (error instanceof Error && error.name === "VersionError") throw new PurchaseOrderError("Purchase order changed concurrently. Refresh and retry.", 409);
     throw error;
