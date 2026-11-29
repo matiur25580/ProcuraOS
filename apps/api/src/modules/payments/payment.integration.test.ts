@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import mongoose, { Types } from "mongoose";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { AuditEvent } from "../../models/audit-event.model.js";
@@ -30,6 +30,7 @@ beforeEach(async () => {
  const invoice = await SupplierInvoice.create({ organizationId: org._id, invoiceNumber: "INV-PAY-001", supplierId: supplier._id, purchaseOrderId: new Types.ObjectId(), purchaseOrderNumber: "PO-PAY-001", currency: "INR", invoiceDate: new Date(), items: [{ purchaseOrderItemId: new Types.ObjectId(), description: "Parts", quantity: 2, unitPriceMinor: 5000, lineTotalMinor: 10000 }], subtotalMinor: 10000, taxMinor: 1800, totalMinor: 11800, status: "approved", submittedBy: user._id });
  orgId = org._id; userId = user._id; invoiceId = invoice._id;
 });
+afterEach(() => { vi.restoreAllMocks(); });
 afterAll(async () => { await mongoose.disconnect(); await replicaSet.stop(); });
 describe("supplier payment lifecycle", () => {
  it("schedules a payment only for an approved invoice and records an audit event", async () => {
@@ -90,6 +91,29 @@ describe("supplier payment lifecycle", () => {
   expect(results.filter(result => result.status === "rejected")).toHaveLength(1);
   const payments = await SupplierPayment.find({ organizationId: orgId, invoiceId, status: "scheduled" });
   expect(payments.reduce((sum, item) => sum + item.amountMinor, 0)).toBe(7000);
+ });
+ it("rejects reuse of a settlement reference for a second paid allocation in the same tenant", async () => {
+  const first = await scheduleSupplierPayment(orgId.toString(), userId.toString(), scheduleInput({ amountMinor: 4000 }), meta);
+  const second = await scheduleSupplierPayment(orgId.toString(), userId.toString(), scheduleInput({ amountMinor: 4000 }), meta);
+  await settleSupplierPayment(orgId.toString(), userId.toString(), first.id, "BANK-UTR-DUPLICATE", undefined, meta);
+  await expect(settleSupplierPayment(orgId.toString(), userId.toString(), second.id, "BANK-UTR-DUPLICATE", undefined, meta))
+   .rejects.toMatchObject({ statusCode: 409 });
+  expect((await SupplierPayment.findById(second.id))?.status).toBe("scheduled");
+  expect(await SupplierPayment.countDocuments({ organizationId: orgId, status: "paid", externalReference: "BANK-UTR-DUPLICATE" })).toBe(1);
+ });
+ it("rolls back settlement when its audit event cannot be written", async () => {
+  const payment = await scheduleSupplierPayment(orgId.toString(), userId.toString(), scheduleInput({ amountMinor: 4000 }), meta);
+  vi.spyOn(AuditEvent, "create").mockRejectedValueOnce(new Error("audit store unavailable"));
+  await expect(settleSupplierPayment(orgId.toString(), userId.toString(), payment.id, "BANK-UTR-ROLLBACK", undefined, meta))
+   .rejects.toThrow("audit store unavailable");
+  expect((await SupplierPayment.findById(payment.id))?.status).toBe("scheduled");
+  expect(await AuditEvent.countDocuments({ targetId: payment.id, action: "supplier_payment.settled" })).toBe(0);
+ });
+ it("rejects future settlement timestamps", async () => {
+  const payment = await scheduleSupplierPayment(orgId.toString(), userId.toString(), scheduleInput({ amountMinor: 4000 }), meta);
+  await expect(settleSupplierPayment(orgId.toString(), userId.toString(), payment.id, "BANK-UTR-FUTURE", new Date(Date.now() + 86400000).toISOString(), meta))
+   .rejects.toMatchObject({ statusCode: 400 });
+  expect((await SupplierPayment.findById(payment.id))?.status).toBe("scheduled");
  });
  it("scopes payment listing to the active organization", async () => {
   const other = await Organization.create({ name: "Other", slug: "other-payment-tenant", createdBy: userId });
