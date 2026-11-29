@@ -22,6 +22,11 @@ const schema = new Schema({
 
 // Multiple allocations per invoice are valid; retries are deduplicated per tenant.
 schema.index({ organizationId: 1, invoiceId: 1 });
+// A bank settlement reference identifies one paid allocation per tenant.
+schema.index({ organizationId: 1, externalReference: 1 }, {
+ unique: true,
+ partialFilterExpression: { status: "paid", externalReference: { $type: "string", $gt: "" } },
+});
 schema.index({ organizationId: 1, idempotencyKey: 1 }, {
  unique: true,
  partialFilterExpression: { idempotencyKey: { $type: "string" } },
