@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import mongoose, { Types } from "mongoose";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { AuditEvent } from "../../models/audit-event.model.js";
@@ -90,6 +90,8 @@ beforeEach(async () => {
     Supplier.deleteMany({}), Organization.deleteMany({}), User.deleteMany({}),
   ]);
 });
+
+afterEach(() => { vi.restoreAllMocks(); });
 
 afterAll(async () => {
   await mongoose.disconnect();
@@ -223,7 +225,6 @@ describe("supplier invoice integration", () => {
       .rejects.toThrow("audit store unavailable");
     expect((await SupplierInvoice.findById(invoice.id))?.status).toBe("matched");
     expect(await AuditEvent.countDocuments({ targetId: invoice.id, action: "supplier_invoice.approved" })).toBe(0);
-    vi.restoreAllMocks();
   });
 
   it("rolls back rejection when its audit event cannot be written", async () => {
