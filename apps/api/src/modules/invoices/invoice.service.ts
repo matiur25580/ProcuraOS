@@ -66,7 +66,7 @@ export async function approveSupplierInvoice(org: string, actor: string, id: str
  const session = await mongoose.startSession();
  let approved: InstanceType<typeof SupplierInvoice> | null = null;
  try {
-  await session.withTransaction(async () => {
+  approved = await session.withTransaction(async () => {
    const invoice = await SupplierInvoice.findOneAndUpdate(
     { _id: id, organizationId: org, status: "matched" },
     { $set: { status: "approved", reviewedBy: actor, reviewedAt: new Date() } },
@@ -79,7 +79,7 @@ export async function approveSupplierInvoice(org: string, actor: string, id: str
     totalMinor: invoice.totalMinor,
     currency: invoice.currency,
    }, meta, session);
-   approved = invoice;
+   return invoice;
   });
  } finally {
   await session.endSession();
@@ -92,7 +92,7 @@ export async function rejectSupplierInvoice(org: string, actor: string, id: stri
  const session = await mongoose.startSession();
  let rejected: InstanceType<typeof SupplierInvoice> | null = null;
  try {
-  await session.withTransaction(async () => {
+  rejected = await session.withTransaction(async () => {
    const invoice = await SupplierInvoice.findOneAndUpdate(
     { _id: id, organizationId: org, status: { $in: ["matched", "needs_review"] } },
     { $set: { status: "rejected", rejectionReason: reason, reviewedBy: actor, reviewedAt: new Date() } },
@@ -104,7 +104,7 @@ export async function rejectSupplierInvoice(org: string, actor: string, id: stri
     reason,
     previousFindings: invoice.matchFindings.map((finding) => finding.code),
    }, meta, session);
-   rejected = invoice;
+   return invoice;
   });
  } finally {
   await session.endSession();
