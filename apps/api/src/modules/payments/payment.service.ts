@@ -90,21 +90,26 @@ export async function settleSupplierPayment(org: string, actor: string, id: stri
  const settlementDate = paidAt === undefined ? new Date() : new Date(paidAt);
  if (!Number.isFinite(settlementDate.getTime())) throw new PaymentError("Invalid settlement date");
  if (settlementDate.getTime() > Date.now()) throw new PaymentError("Settlement date cannot be in the future");
+ const normalizedReference = externalReference.trim();
+ if (normalizedReference.length < 3 || normalizedReference.length > 120) throw new PaymentError("Settlement reference must contain 3–120 characters");
  const session = await mongoose.startSession();
  let settled: InstanceType<typeof SupplierPayment> | null = null;
  try {
   await session.withTransaction(async () => {
    const payment = await SupplierPayment.findOneAndUpdate(
     { _id: id, organizationId: org, status: "scheduled" },
-    { $set: { status: "paid", externalReference, paidAt: settlementDate, settledBy: actor } },
+    { $set: { status: "paid", externalReference: normalizedReference, paidAt: settlementDate, settledBy: actor } },
     { new: true, runValidators: true, session },
    );
    if (!payment) throw new PaymentError("Only a scheduled payment can be marked as paid", 409);
    await audit(org, actor, "supplier_payment.settled", payment.id, {
-    invoiceNumber: payment.invoiceNumber, amountMinor: payment.amountMinor, currency: payment.currency, externalReference,
+    invoiceNumber: payment.invoiceNumber, amountMinor: payment.amountMinor, currency: payment.currency, externalReference: normalizedReference,
    }, meta, session);
    settled = payment;
   });
+ } catch (error) {
+  if (error && typeof error === "object" && "code" in error && error.code === 11000) throw new PaymentError("This settlement reference has already been used for another paid allocation in this organization", 409);
+  throw error;
  } finally { await session.endSession(); }
  const result = settled as InstanceType<typeof SupplierPayment> | null;
  if (!result) throw new PaymentError("Payment could not be settled", 409);
