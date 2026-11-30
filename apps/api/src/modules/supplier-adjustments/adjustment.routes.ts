@@ -1,0 +1,11 @@
+import { Router } from "express";
+import { authenticate } from "../../middleware/authenticate.js";
+import { requirePermission } from "../../middleware/authorize.js";
+import { requireStepUp } from "../../middleware/require-step-up.js";
+import { validateBody } from "../../middleware/validate.js";
+import { applyAdjustmentController, listAdjustmentsController } from "./adjustment.controller.js";
+import { applyAdjustmentSchema } from "./adjustment.schemas.js";
+export const supplierAdjustmentRouter = Router();
+supplierAdjustmentRouter.use(authenticate);
+supplierAdjustmentRouter.get("/", requirePermission("finance:read"), listAdjustmentsController);
+supplierAdjustmentRouter.post("/", requirePermission("finance:approve"), requireStepUp, validateBody(applyAdjustmentSchema), applyAdjustmentController);
