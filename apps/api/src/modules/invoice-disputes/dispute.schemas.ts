@@ -1,5 +1,5 @@
 import { z } from "zod";
-const objectId = z.string().regex(/^[a-f\\d]{24}$/i);
+const objectId = z.string().regex(/^[a-f\d]{24}$/i);
 const evidenceSchema = z.object({
  reference: z.string().trim().min(1).max(500),
  label: z.string().trim().max(160).optional().default(""),
