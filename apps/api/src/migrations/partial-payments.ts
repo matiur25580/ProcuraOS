@@ -17,6 +17,7 @@ async function migrate(): Promise<void> {
    console.info("Legacy payment index was not present");
   }
   await SupplierPayment.createIndexes();
+  console.info("Tenant-scoped paid settlement-reference uniqueness is ready");
   console.info("Partial-payment indexes are ready");
  } finally {
   await mongoose.disconnect();
