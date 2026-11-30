@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { auditQuerySchema } from "./organization.schemas.js";
 import { OrganizationError, acceptInvitation, createInvitation, getOrganization, listAuditEvents, listInvitations, listMembers, removeMember, revokeInvitation, updateMember, updateOrganization } from "./organization.service.js";
 
 function metadata(req: Request) {
@@ -46,8 +47,8 @@ export async function acceptInvitationController(req: Request, res: Response) {
   res.status(200).json({ success: true, data: { membership } });
 }
 export async function listAuditEventsController(req: Request, res: Response) {
-  const parsed = Number.parseInt(String(req.query.limit ?? "50"), 10);
-  const limit = Number.isFinite(parsed) ? Math.min(100, Math.max(1, parsed)) : 50;
-  const events = await listAuditEvents(req.auth!.organizationId, limit);
-  res.status(200).json({ success: true, data: { events } });
+  const parsed = auditQuerySchema.safeParse(req.query);
+  if (!parsed.success) throw new OrganizationError(parsed.error.issues[0]?.message ?? "Invalid audit filters", 400);
+  const page = await listAuditEvents(req.auth!.organizationId, parsed.data);
+  res.status(200).json({ success: true, data: page });
 }

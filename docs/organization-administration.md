@@ -52,3 +52,10 @@ The organization ID is taken only from the authenticated request context. Member
 - Replica-set integration tests, transaction/outbox strategy and audit tamper-evidence/retention policy.
 - Pagination and export controls for large member and audit datasets.
 - MFA, password recovery and account lifecycle controls.
+
+
+## Audit activity explorer
+
+The authenticated `GET /api/organization/audit-events` endpoint is restricted by the tenant's `audit:read` permission. It supports a bounded page size (1–100, default 30), exact action and target-type filters, outcome filtering, actor ObjectId filtering, ISO date bounds, and opaque cursor pagination. Results are ordered by `createdAt` and `_id` descending; the cursor uses both fields so events sharing a timestamp are not skipped. Every query is constrained by the organization resolved from the authenticated membership. The settings UI exposes action, target type and outcome filters with a load-more interaction.
+
+The explorer is read-only. It does not expose IP addresses, user-agent strings, or raw security metadata. Audit records remain append-only through the existing write paths; this feature adds no edit or delete endpoint.

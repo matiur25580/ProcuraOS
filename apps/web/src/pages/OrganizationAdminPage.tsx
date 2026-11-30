@@ -6,7 +6,8 @@ import { useAuth } from "../auth/AuthContext";
 
 type Member = { membershipId: string; userId: string; name: string; email: string; role: string; status: "active" | "suspended"; accountStatus: string; joinedAt: string };
 type Invitation = { id: string; email: string; role: string; expiresAt: string; createdAt: string };
-type AuditEvent = { id: string; action: string; outcome: "success" | "failure"; targetType: string; actor: { name: string; email: string } | null; createdAt: string };
+type AuditEvent = { id: string; action: string; outcome: "success" | "failure"; targetType: string; targetId: string | null; metadata: Record<string, unknown>; actor: { id: string; name: string; email: string } | null; createdAt: string };
+type AuditPage = { limit: number; hasMore: boolean; nextCursor: string | null };
 type Session = { id: string; current: boolean; userAgent: string; ipAddress: string | null; createdAt: string; expiresAt: string };
 type Organization = { id: string; name: string; slug: string; status: string };
 type MfaSetup = { secret: string; otpauthUrl: string };
@@ -20,6 +21,11 @@ export function OrganizationAdminPage() {
   const [members, setMembers] = useState<Member[]>([]);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [auditPage, setAuditPage] = useState<AuditPage>({ limit: 30, hasMore: false, nextCursor: null });
+  const [auditAction, setAuditAction] = useState("");
+  const [auditTarget, setAuditTarget] = useState("");
+  const [auditOutcome, setAuditOutcome] = useState("");
+  const [auditBusy, setAuditBusy] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [mfaEnabled, setMfaEnabled] = useState(false);
   const [mfaSetup, setMfaSetup] = useState<MfaSetup | null>(null);
@@ -47,19 +53,36 @@ export function OrganizationAdminPage() {
         apiRequest<{ organization: Organization }>("/organization", { method: "GET" }),
         canReadMembers ? apiRequest<{ members: Member[] }>("/organization/members", { method: "GET" }) : Promise.resolve({ members: [] as Member[] }),
         canManage ? apiRequest<{ invitations: Invitation[] }>("/organization/invitations", { method: "GET" }) : Promise.resolve({ invitations: [] }),
-        canReadAudit ? apiRequest<{ events: AuditEvent[] }>("/organization/audit-events?limit=30", { method: "GET" }) : Promise.resolve({ events: [] as AuditEvent[] }),
+        canReadAudit ? apiRequest<{ events: AuditEvent[]; page: AuditPage }>("/organization/audit-events?limit=30", { method: "GET" }) : Promise.resolve({ events: [] as AuditEvent[], page: { limit: 30, hasMore: false, nextCursor: null } as AuditPage }),
         apiRequest<{ sessions: Session[] }>("/auth/sessions", { method: "GET" }),
         apiRequest<{ user: { mfaEnabled: boolean } }>("/auth/me", { method: "GET" }),
       ]);
       setOrganization(org.organization); setName(org.organization.name);
       setMembers(memberData.members); setInvitations(inviteData.invitations);
-      setEvents(auditData.events); setSessions(sessionData.sessions); setMfaEnabled(profileData.user.mfaEnabled);
+      setEvents(auditData.events); setAuditPage(auditData.page); setSessions(sessionData.sessions); setMfaEnabled(profileData.user.mfaEnabled);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to load organization settings");
     } finally { setBusy(false); }
   }
 
   useEffect(() => { void load(); }, []);
+
+
+  async function loadAudit(reset = true) {
+    setAuditBusy(true); setError("");
+    try {
+      const params = new URLSearchParams({ limit: "30" });
+      if (auditAction.trim()) params.set("action", auditAction.trim());
+      if (auditTarget) params.set("targetType", auditTarget);
+      if (auditOutcome) params.set("outcome", auditOutcome);
+      if (!reset && auditPage.nextCursor) params.set("cursor", auditPage.nextCursor);
+      const result = await apiRequest<{ events: AuditEvent[]; page: AuditPage }>("/organization/audit-events?" + params.toString(), { method: "GET" });
+      setEvents(current => reset ? result.events : [...current, ...result.events]);
+      setAuditPage(result.page);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to load audit activity"); }
+    finally { setAuditBusy(false); }
+  }
+
 
   async function saveOrganization(event: FormEvent) {
     event.preventDefault(); setError(""); setNotice("");
@@ -188,7 +211,17 @@ export function OrganizationAdminPage() {
           </section>
           {canManage && <section className="admin-panel"><div className="panel-title"><div><h2>Pending invitations</h2><p>Only active, unexpired invitations are shown.</p></div><span className="count-pill">{invitations.length}</span></div>{invitations.length ? <div className="invitation-list">{invitations.map(item => <div className="invitation-row" key={item.id}><div><strong>{item.email}</strong><span>{roleLabel(item.role)} · expires {new Date(item.expiresAt).toLocaleDateString()}</span></div><button className="danger-text" onClick={() => void revokeInvitation(item.id)}>Revoke</button></div>)}</div> : <p className="empty-state">No pending invitations.</p>}</section>}
         </>}
-        {tab === "audit" && canReadAudit && <section className="admin-panel"><div className="panel-title"><div><h2>Organization audit trail</h2><p>Recent governance events for this tenant.</p></div></div>{events.length ? <div className="activity-list">{events.map(item => <div className="activity-row" key={item.id}><span className="activity-dot" /><div><strong>{item.action.replaceAll(".", " ")} <small className={item.outcome === "failure" ? "audit-failure" : "audit-success"}>{item.outcome}</small></strong><span>{item.actor?.name ?? "System"} · {item.targetType}</span></div><time>{new Date(item.createdAt).toLocaleString()}</time></div>)}</div> : <p className="empty-state">No audit events recorded yet.</p>}</section>}
+        {tab === "audit" && canReadAudit && <section className="admin-panel">
+          <div className="panel-title"><div><h2>Organization audit trail</h2><p>Filter and review tenant-scoped governance events. Results are newest first.</p></div></div>
+          <form className="invite-fields" onSubmit={event => { event.preventDefault(); void loadAudit(true); }}>
+            <label>Action<input value={auditAction} onChange={event => setAuditAction(event.target.value)} placeholder="e.g. member.updated" maxLength={100} /></label>
+            <label>Target type<select value={auditTarget} onChange={event => setAuditTarget(event.target.value)}><option value="">All targets</option>{["organization","membership","invitation","session","requisition","supplier","purchase_order","supplier_invoice","payment","contract"].map(value => <option key={value} value={value}>{roleLabel(value)}</option>)}</select></label>
+            <label>Outcome<select value={auditOutcome} onChange={event => setAuditOutcome(event.target.value)}><option value="">All outcomes</option><option value="success">Success</option><option value="failure">Failure</option></select></label>
+            <button className="admin-primary" type="submit" disabled={auditBusy}>Apply filters</button>
+          </form>
+          {events.length ? <div className="activity-list">{events.map(item => <div className="activity-row" key={item.id}><span className="activity-dot" /><div><strong>{item.action.replaceAll(".", " ")} <small className={item.outcome === "failure" ? "audit-failure" : "audit-success"}>{item.outcome}</small></strong><span>{item.actor?.name ?? "System"} · {item.targetType}{item.targetId ? " · " + item.targetId : ""}</span></div><time>{new Date(item.createdAt).toLocaleString()}</time></div>)}</div> : <p className="empty-state">No audit events match these filters.</p>}
+          {auditPage.hasMore && <div className="panel-title"><span>{events.length} events loaded</span><button className="admin-refresh" type="button" onClick={() => void loadAudit(false)} disabled={auditBusy}>{auditBusy ? "Loading…" : "Load more"}</button></div>}
+        </section>}
         {tab === "security" && <>
           <section className="admin-panel">
             <div className="panel-title"><div><h2>Multi-factor authentication</h2><p>Protect sign-ins with an authenticator app and one-time recovery codes.</p></div><span className={mfaEnabled ? "status-active" : "status-suspended"}>{mfaEnabled ? "Enabled" : "Not enabled"}</span></div>

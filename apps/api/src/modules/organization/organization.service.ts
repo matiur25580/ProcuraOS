@@ -237,12 +237,37 @@ export async function acceptInvitation(
   };
 }
 
-export async function listAuditEvents(organizationId: string, limit: number) {
-  const events = await AuditEvent.find({ organizationId }).sort({ createdAt: -1, _id: -1 }).limit(limit).lean();
-  const actorIds = events.flatMap((event) => event.actorUserId ? [event.actorUserId] : []);
+export async function listAuditEvents(organizationId: string, filters: import("./organization.schemas.js").AuditQuery) {
+  const query: Record<string, unknown> = { organizationId };
+  if (filters.outcome) query.outcome = filters.outcome;
+  if (filters.targetType) query.targetType = filters.targetType;
+  if (filters.actorId) query.actorUserId = filters.actorId;
+  if (filters.action) {
+    query.action = filters.action;
+  }
+  if (filters.from || filters.to) {
+    const createdAt: Record<string, Date> = {};
+    if (filters.from) createdAt.$gte = new Date(filters.from);
+    if (filters.to) createdAt.$lte = new Date(filters.to);
+    query.createdAt = createdAt;
+  }
+  if (filters.cursor) {
+    try {
+      const cursor = JSON.parse(Buffer.from(filters.cursor, "base64url").toString("utf8")) as { createdAt: string; id: string };
+      if (!Number.isFinite(Date.parse(cursor.createdAt)) || !Types.ObjectId.isValid(cursor.id)) throw new Error("invalid");
+      query.$or = [
+        { createdAt: { $lt: new Date(cursor.createdAt) } },
+        { createdAt: new Date(cursor.createdAt), _id: { $lt: new Types.ObjectId(cursor.id) } },
+      ];
+    } catch { throw new OrganizationError("Invalid audit pagination cursor", 400); }
+  }
+  const rows = await AuditEvent.find(query).sort({ createdAt: -1, _id: -1 }).limit(filters.limit + 1).lean();
+  const hasMore = rows.length > filters.limit;
+  const events = rows.slice(0, filters.limit);
+  const actorIds = events.flatMap(event => event.actorUserId ? [event.actorUserId] : []);
   const actors = await User.find({ _id: { $in: actorIds } }).select("name email").lean();
-  const actorById = new Map(actors.map((actor) => [actor._id.toString(), actor]));
-  return events.map((event) => {
+  const actorById = new Map(actors.map(actor => [actor._id.toString(), actor]));
+  const items = events.map(event => {
     const actor = event.actorUserId ? actorById.get(event.actorUserId.toString()) : undefined;
     return {
       id: event._id.toString(), action: event.action, outcome: event.outcome, targetType: event.targetType,
@@ -251,6 +276,11 @@ export async function listAuditEvents(organizationId: string, limit: number) {
       createdAt: event.createdAt,
     };
   });
+  const last = events.at(-1);
+  const nextCursor = hasMore && last
+    ? Buffer.from(JSON.stringify({ createdAt: last.createdAt.toISOString(), id: last._id.toString() })).toString("base64url")
+    : null;
+  return { events: items, page: { limit: filters.limit, hasMore, nextCursor } };
 }
 
 export async function listSessions(userId: string, organizationId: string, currentFamilyId: string) {
