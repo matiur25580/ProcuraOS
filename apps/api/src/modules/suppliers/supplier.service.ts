@@ -9,6 +9,7 @@ import type { CreateRfqInput, CreateSupplierInput, ReviewSupplierInput, SubmitQu
 type Meta = { ipAddress?: string; userAgent?: string };
 const validId = (id: string) => Types.ObjectId.isValid(id);
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+export type SupplierStatus = "pending_review" | "approved" | "rejected" | "suspended";
 export class SupplierWorkflowError extends Error {
   constructor(message: string, readonly statusCode = 400) { super(message); this.name = "SupplierWorkflowError"; }
 }
@@ -25,7 +26,7 @@ export async function createSupplier(org: string, actor: string, input: CreateSu
   await audit(org, actor, "supplier.created", "supplier", supplier.id, { legalName: supplier.legalName, email: supplier.email }, meta);
   return supplier;
 }
-export async function listSuppliers(org: string, status?: "pending_review" | "approved" | "rejected" | "suspended") {
+export async function listSuppliers(org: string, status?: SupplierStatus) {
   return Supplier.find({ organizationId: org, ...(status ? { status } : {}) }).sort({ createdAt: -1 }).limit(200).lean();
 }
 export async function reviewSupplier(org: string, actor: string, id: string, input: ReviewSupplierInput, meta: Meta) {
@@ -178,7 +179,7 @@ export async function updateQuotationStatus(org: string, actor: string, rfqId: s
   } finally {
     await session.endSession();
   }
-  const decided = result as Awaited<ReturnType<typeof Quotation.findOneAndUpdate>>;
+  const decided = result as { status: "submitted" | "shortlisted" | "awarded" | "rejected" };
   if (!decided) throw new SupplierWorkflowError("Quotation decision could not be completed", 409);
   return decided;
 }
