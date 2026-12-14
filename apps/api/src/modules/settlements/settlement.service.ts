@@ -51,7 +51,7 @@ function calculateAllocation(input: AllocationInput, paymentCurrency: string, ba
   return converted;
 }
 
-function calculateTotals(
+export function calculateTotals(
   allocations: Array<{ paymentPrincipalMinor: number; bankPrincipalMinor: number }>,
   fees: Array<{ amountMinor: number; payer: "buyer" | "supplier" }>,
   bankDebitMinor: number,
