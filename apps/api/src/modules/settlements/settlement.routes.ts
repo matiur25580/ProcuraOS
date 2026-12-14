@@ -5,11 +5,16 @@ import { requireStepUp } from "../../middleware/require-step-up.js";
 import { validateBody } from "../../middleware/validate.js";
 import { confirmSettlementController, proposeSettlementController, reverseSettlementController } from "./settlement-lifecycle.controller.js";
 import { reverseSettlementSchema } from "./settlement-lifecycle.schemas.js";
+import { matchStatementToSettlementController, settlementReconciliationListController, settlementReconciliationSummaryController } from "./settlement-reconciliation.controller.js";
+import { matchStatementToSettlementSchema } from "./settlement-reconciliation.schemas.js";
 import { createSettlementDraftController, settlementPreviewController } from "./settlement.controller.js";
 import { createSettlementDraftSchema } from "./settlement.schemas.js";
 
 export const settlementRouter = Router();
 settlementRouter.use(authenticate);
+settlementRouter.get("/reconciliation/summary", requirePermission("finance:read"), settlementReconciliationSummaryController);
+settlementRouter.get("/reconciliation/lines", requirePermission("finance:read"), settlementReconciliationListController);
+settlementRouter.post("/reconciliation/lines/:lineId/match", requirePermission("finance:approve"), requireStepUp, validateBody(matchStatementToSettlementSchema), matchStatementToSettlementController);
 settlementRouter.post("/drafts", requirePermission("finance:pay"), validateBody(createSettlementDraftSchema), createSettlementDraftController);
 settlementRouter.get("/:settlementId/preview", requirePermission("finance:read"), settlementPreviewController);
 settlementRouter.post("/:settlementId/propose", requirePermission("finance:pay"), proposeSettlementController);
