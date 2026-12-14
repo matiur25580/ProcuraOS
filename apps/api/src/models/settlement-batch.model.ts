@@ -8,12 +8,14 @@ const safeMinorAmount = {
 const schema = new Schema({
   organizationId: { type: Schema.Types.ObjectId, ref: "Organization", required: true, immutable: true },
   batchNumber: { type: String, required: true, trim: true, maxlength: 80, immutable: true },
-  bankAccountId: { type: Schema.Types.ObjectId, ref: "BankAccount", required: true, immutable: true },
-  bankCurrency: { type: String, required: true, uppercase: true, match: /^[A-Z]{3}$/, immutable: true },
-  bankValueDate: { type: Date, required: true, immutable: true },
-  bankReference: { type: String, trim: true, maxlength: 160, default: "", immutable: true },
-  bankDebitMinor: { type: Number, required: true, min: 1, max: Number.MAX_SAFE_INTEGER, validate: safeMinorAmount, immutable: true },
-  bankFeeMinor: { type: Number, required: true, min: 0, max: Number.MAX_SAFE_INTEGER, default: 0, validate: safeMinorAmount, immutable: true },
+  // Draft batch details remain editable. The service layer freezes them atomically
+  // when the batch transitions to confirmed.
+  bankAccountId: { type: Schema.Types.ObjectId, ref: "BankAccount", required: true },
+  bankCurrency: { type: String, required: true, uppercase: true, match: /^[A-Z]{3}$/ },
+  bankValueDate: { type: Date, required: true },
+  bankReference: { type: String, trim: true, maxlength: 160, default: "" },
+  bankDebitMinor: { type: Number, required: true, min: 1, max: Number.MAX_SAFE_INTEGER, validate: safeMinorAmount },
+  bankFeeMinor: { type: Number, required: true, min: 0, max: Number.MAX_SAFE_INTEGER, default: 0, validate: safeMinorAmount },
   status: { type: String, enum: ["draft", "proposed", "confirmed", "reversed"], default: "draft", index: true },
   source: { type: String, enum: ["manual", "statement_import", "legacy_import"], default: "manual", immutable: true },
   createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true, immutable: true },
