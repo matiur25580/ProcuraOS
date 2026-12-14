@@ -1,4 +1,4 @@
-import { Schema, model } from "mongoose";
+import { Schema, model, type InferSchemaType } from "mongoose";
 
 export const ROLE_PERMISSIONS = {
   owner: ["*"],
@@ -22,4 +22,4 @@ const membershipSchema = new Schema({
 membershipSchema.index({ userId: 1, organizationId: 1 }, { unique: true });
 membershipSchema.index({ organizationId: 1, status: 1, role: 1 });
 
-export const Membership = model("Membership", membershipSchema);
+export const Membership = model<InferSchemaType<typeof membershipSchema>>("Membership", membershipSchema);
