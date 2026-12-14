@@ -16,6 +16,7 @@ import { reconciliationRouter } from "./modules/payments/reconciliation.routes.j
 import { contractRouter } from "./modules/contracts/contract.routes.js";
 import { supplierAdjustmentRouter } from "./modules/supplier-adjustments/adjustment.routes.js";
 import { invoiceDisputeRouter } from "./modules/invoice-disputes/dispute.routes.js";
+import { settlementRouter } from "./modules/settlements/settlement.routes.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFoundHandler } from "./middleware/not-found.js";
 export const app = express();
@@ -33,4 +34,5 @@ app.use(env.API_PREFIX + "/reconciliation", reconciliationRouter);
 app.use(env.API_PREFIX + "/contracts", contractRouter);
 app.use(env.API_PREFIX + "/supplier-adjustments", supplierAdjustmentRouter);
 app.use(env.API_PREFIX + "/supplier-invoice-disputes", invoiceDisputeRouter);
+app.use(env.API_PREFIX + "/settlements", settlementRouter);
 app.use(notFoundHandler); app.use(errorHandler);
