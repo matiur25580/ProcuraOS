@@ -1,6 +1,7 @@
 import mongoose, { Types } from "mongoose";
 import { AuditEvent } from "../../models/audit-event.model.js";
 import { BankAccount } from "../../models/bank-account.model.js";
+import { BankStatementLine } from "../../models/bank-statement-line.model.js";
 import { FxQuoteSnapshot } from "../../models/fx-quote-snapshot.model.js";
 import { SettlementAllocation } from "../../models/settlement-allocation.model.js";
 import { SettlementBatch } from "../../models/settlement-batch.model.js";
@@ -107,9 +108,6 @@ export async function createSettlementDraft(org: string, actor: string, input: C
     throw new SettlementError("A supplier payment may appear only once in a settlement draft");
   }
   const quoteIds = input.allocations.flatMap(item => item.fxQuoteSnapshotId ? [item.fxQuoteSnapshotId] : []);
-  if (new Set(quoteIds).size !== quoteIds.length) {
-    throw new SettlementError("Each FX quote snapshot may be referenced only once in a settlement draft");
-  }
 
   const session = await mongoose.startSession();
   let result: { batchId: string; preview: Record<string, unknown> } | null = null;
@@ -130,12 +128,24 @@ export async function createSettlementDraft(org: string, actor: string, input: C
       if (payments.length !== paymentIds.length) {
         throw new SettlementError("Every allocation must reference a scheduled supplier payment in this organization", 409);
       }
-      const paymentById = new Map(payments.map(payment => [payment.id, payment]));
-      const quoteObjectIds = quoteIds.map(id => new Types.ObjectId(id));
+      // Touch each payment document inside the transaction. Concurrent drafts
+      // for the same payment now conflict instead of over-reserving its balance.
+      const lockedPayments = [];
+      for (const payment of payments) {
+        const locked = await SupplierPayment.findOneAndUpdate(
+          { _id: payment._id, organizationId: org, status: "scheduled" },
+          { $inc: { settlementReservationVersion: 1 } },
+          { new: true, session, runValidators: true },
+        );
+        if (!locked) throw new SettlementError("Supplier payment changed while the settlement draft was being prepared", 409);
+        lockedPayments.push(locked);
+      }
+      const paymentById = new Map(lockedPayments.map(payment => [payment.id, payment]));
+      const quoteObjectIds = [...new Set(quoteIds)].map(id => new Types.ObjectId(id));
       const quotes = quoteIds.length ? await FxQuoteSnapshot.find({
         _id: { $in: quoteObjectIds }, organizationId: org,
       }).session(session) : [];
-      if (quotes.length !== quoteIds.length) {
+      if (quotes.length !== new Set(quoteIds).size) {
         throw new SettlementError("One or more FX quote snapshots do not belong to this organization", 404);
       }
       const quoteById = new Map(quotes.map(quote => [quote.id, quote]));
@@ -207,6 +217,18 @@ export async function createSettlementDraft(org: string, actor: string, input: C
         });
       }
 
+      const sourceLineIds = input.fees.flatMap(fee => fee.sourceStatementLineId ? [fee.sourceStatementLineId] : []);
+      if (new Set(sourceLineIds).size !== sourceLineIds.length) {
+        throw new SettlementError("A statement line can be referenced by only one fee component in a batch");
+      }
+      if (sourceLineIds.length) {
+        const sourceLines = await BankStatementLine.find({
+          _id: { $in: sourceLineIds.map(id => new Types.ObjectId(id)) }, organizationId: org,
+        }).session(session);
+        if (sourceLines.length !== sourceLineIds.length) {
+          throw new SettlementError("One or more fee evidence statement lines were not found in this organization", 404);
+        }
+      }
       const feeDocs = input.fees.map((fee: FeeInput) => ({
         organizationId: org,
         feeType: fee.feeType,
@@ -219,7 +241,7 @@ export async function createSettlementDraft(org: string, actor: string, input: C
         recordedBy: actor,
       }));
       const feeTotals = calculateTotals(
-        input.allocations.map(item => ({ paymentPrincipalMinor: item.paymentPrincipalMinor, bankPrincipalMinor: item.bankPrincipalMinor })),
+        convertedAllocations,
         input.fees,
         input.bankDebitMinor,
       );
@@ -334,6 +356,6 @@ export async function getSettlementPreview(org: string, settlementId: string) {
       reference: item.reference,
     })),
     totals,
-    balanced: totals.balanced && allocationPreview.every(item => item.fxQuoteAvailable && item.convertedPrincipalMinor === item.bankPrincipalMinor + 0),
+    balanced: totals.balanced && allocationPreview.every(item => item.fxQuoteAvailable),
   };
 }
