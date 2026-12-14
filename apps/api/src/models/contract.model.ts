@@ -1,4 +1,4 @@
-import { Schema, model } from "mongoose";
+import { Schema, model, type InferSchemaType } from "mongoose";
 
 const obligationSchema = new Schema({
   title: { type: String, required: true, trim: true, maxlength: 180 },
@@ -45,4 +45,4 @@ contractSchema.index({ organizationId: 1, status: 1, endDate: 1 });
 contractSchema.index({ organizationId: 1, ownerUserId: 1, status: 1 });
 contractSchema.index({ organizationId: 1, "obligations.status": 1, "obligations.dueAt": 1 });
 
-export const Contract = model("Contract", contractSchema);
+export const Contract = model<InferSchemaType<typeof contractSchema>>("Contract", contractSchema);
