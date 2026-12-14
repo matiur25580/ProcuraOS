@@ -46,6 +46,12 @@ describe("settlement finance models", () => {
     expect(valid.validateSync()).toBeUndefined();
   });
 
+  it("keeps draft batch details editable while protecting its tenant identity", () => {
+    expect(SettlementBatch.schema.path("bankDebitMinor")?.options.immutable).not.toBe(true);
+    expect(SettlementBatch.schema.path("bankAccountId")?.options.immutable).not.toBe(true);
+    expect(SettlementBatch.schema.path("organizationId")?.options.immutable).toBe(true);
+  });
+
   it("requires a distinct currency pair and a valid FX quote window", () => {
     const sameCurrency = new FxQuoteSnapshot({
       organizationId: org, baseCurrency: "USD", quoteCurrency: "USD",
