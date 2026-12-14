@@ -62,7 +62,7 @@ export async function scheduleSupplierPayment(org: string, actor: string, input:
     organizationId: org, invoiceId: invoice._id, invoiceNumber: invoice.invoiceNumber,
     supplierId: invoice.supplierId, purchaseOrderId: invoice.purchaseOrderId,
     currency: invoice.currency, amountMinor: input.amountMinor, idempotencyKey: input.idempotencyKey,
-    dueDate: input.dueDate ? new Date(input.dueDate) : invoice.dueDate,
+    dueDate: input.dueDate ? new Date(input.dueDate) : (invoice.dueDate ?? null),
     requestedDueDate: input.dueDate ? new Date(input.dueDate) : null,
     paymentMethod: input.paymentMethod, recordedBy: actor,
    }], { session });
