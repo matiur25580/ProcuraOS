@@ -36,9 +36,6 @@ export const createSettlementDraftSchema = z.object({
       context.addIssue({ code: "custom", path: ["allocations", index, "idempotencyKey"], message: "Allocation idempotency keys must be unique within the batch" });
     }
     keys.add(allocation.idempotencyKey);
-    if (allocation.fxQuoteSnapshotId === undefined && value.bankCurrency !== value.bankCurrency) {
-      context.addIssue({ code: "custom", path: ["allocations", index, "fxQuoteSnapshotId"], message: "FX quote snapshot is required for cross-currency allocations" });
-    }
   }
 });
 
