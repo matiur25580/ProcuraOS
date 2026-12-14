@@ -1,9 +1,10 @@
 import type { Request, Response } from "express";
 import { addSupplierDocument, closeRfq, createRfq, createSupplier, getSupplierQuote, issueRfq, listQuotations, listRfqs, listSuppliers, reviewSupplier, submitQuotation, updateQuotationStatus } from "./supplier.service.js";
 import { quoteAccessSchema } from "./supplier.schemas.js";
+import type { SupplierStatus } from "./supplier.service.js";
 function meta(req: Request) { return { ...(req.ip ? { ipAddress: req.ip } : {}), ...(req.get("user-agent") ? { userAgent: req.get("user-agent")! } : {}) }; }
 export async function createSupplierController(req: Request, res: Response) { const supplier = await createSupplier(req.auth!.organizationId, req.auth!.userId, req.body, meta(req)); res.status(201).json({ success: true, data: { supplier } }); }
-export async function listSuppliersController(req: Request, res: Response) { const status = typeof req.query.status === "string" ? req.query.status : undefined; res.status(200).json({ success: true, data: { suppliers: await listSuppliers(req.auth!.organizationId, status) } }); }
+export async function listSuppliersController(req: Request, res: Response) { const rawStatus = typeof req.query.status === "string" ? req.query.status : undefined; const status = rawStatus && ["pending_review", "approved", "rejected", "suspended"].includes(rawStatus) ? rawStatus as SupplierStatus : undefined; res.status(200).json({ success: true, data: { suppliers: await listSuppliers(req.auth!.organizationId, status) } }); }
 export async function reviewSupplierController(req: Request, res: Response) { const supplier = await reviewSupplier(req.auth!.organizationId, req.auth!.userId, String(req.params.supplierId ?? ""), req.body, meta(req)); res.status(200).json({ success: true, data: { supplier } }); }
 export async function addSupplierDocumentController(req: Request, res: Response) { const supplier = await addSupplierDocument(req.auth!.organizationId, req.auth!.userId, String(req.params.supplierId ?? ""), req.body, meta(req)); res.status(201).json({ success: true, data: { supplier } }); }
 export async function createRfqController(req: Request, res: Response) { const rfq = await createRfq(req.auth!.organizationId, req.auth!.userId, req.body, meta(req)); res.status(201).json({ success: true, data: { rfq } }); }
