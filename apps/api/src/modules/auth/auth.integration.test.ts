@@ -84,9 +84,10 @@ describe("authentication and tenant integration", () => {
     const result = await registerUser("owner@example.test", "Acme Procurement");
 
     const user = await User.findOne({ email: "owner@example.test" }).select("+passwordHash");
-    const membership = await Membership.findOne({ userId: user?._id });
+    if (!user) throw new Error("Registered user was not found");
+    const membership = await Membership.findOne({ userId: user._id });
     const organization = await Organization.findById(result.organization.id);
-    const session = await RefreshSession.findOne({ userId: user?._id }).select("+tokenHash");
+    const session = await RefreshSession.findOne({ userId: user._id }).select("+tokenHash");
 
     expect(user).not.toBeNull();
     expect(user?.passwordHash).not.toBe("CorrectHorseBattery9");

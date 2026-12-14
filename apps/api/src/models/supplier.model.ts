@@ -1,4 +1,4 @@
-import { Schema, model } from "mongoose";
+import { Schema, model, type InferSchemaType } from "mongoose";
 const documentSchema = new Schema({
   name: { type: String, required: true, trim: true, maxlength: 160 },
   type: { type: String, enum: ["tax_certificate", "business_registration", "insurance", "bank_letter", "security", "other"], required: true },
@@ -30,4 +30,4 @@ supplierSchema.index({ organizationId: 1, createdAt: -1 });
 supplierSchema.index({ organizationId: 1, taxId: 1 }, { unique: true });
 supplierSchema.index({ organizationId: 1, status: 1, displayName: 1 });
 supplierSchema.index({ organizationId: 1, email: 1 });
-export const Supplier = model("Supplier", supplierSchema);
+export const Supplier = model<InferSchemaType<typeof supplierSchema>>("Supplier", supplierSchema);

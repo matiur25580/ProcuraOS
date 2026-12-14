@@ -1,4 +1,4 @@
-import { Schema, model } from "mongoose";
+import { Schema, model, type InferSchemaType } from "mongoose";
 
 const refreshSessionSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
@@ -14,4 +14,4 @@ const refreshSessionSchema = new Schema({
 
 refreshSessionSchema.index({ userId: 1, familyId: 1, revokedAt: 1 });
 
-export const RefreshSession = model("RefreshSession", refreshSessionSchema);
+export const RefreshSession = model<InferSchemaType<typeof refreshSessionSchema>>("RefreshSession", refreshSessionSchema);
