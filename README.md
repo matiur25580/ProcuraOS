@@ -276,6 +276,7 @@ Detailed workflow rules, endpoints, permissions, migration notes and limitations
 - [Invoice management and three-way matching](docs/invoice-management-three-way-matching.md)
 - [Payment reconciliation and financial reporting](docs/payment-reconciliation-financial-reporting.md)
 - [Partial payments and allocations](docs/partial-payments-and-allocations.md)
+- [Fees, split settlements and FX handling — design](docs/fees-split-settlements-fx-design.md)
 - [Contract lifecycle management](docs/contract-lifecycle-management.md)
 
 The API prefix is configurable through `API_PREFIX` (the example is `/api/v1`). Consult the linked module documentation for exact request schemas, route permissions and lifecycle rules rather than relying on assumed endpoint behavior.
