@@ -1,4 +1,4 @@
-import { Schema, model } from "mongoose";
+import { Schema, model, type InferSchemaType } from "mongoose";
 const schema = new Schema({
  organizationId: { type: Schema.Types.ObjectId, ref: "Organization", required: true },
  bankAccountLabel: { type: String, required: true, trim: true, maxlength: 120 },
@@ -17,4 +17,4 @@ const schema = new Schema({
 schema.index({ organizationId: 1, transactionId: 1 }, { unique: true });
 schema.index({ organizationId: 1, status: 1, transactionDate: -1 });
 schema.index({ organizationId: 1, matchedPaymentId: 1 }, { unique: true, partialFilterExpression: { matchedPaymentId: { $type: "objectId" } } });
-export const BankStatementLine = model("BankStatementLine", schema);
+export const BankStatementLine = model<InferSchemaType<typeof schema>>("BankStatementLine", schema);

@@ -9,6 +9,7 @@ import type { CreateRfqInput, CreateSupplierInput, ReviewSupplierInput, SubmitQu
 type Meta = { ipAddress?: string; userAgent?: string };
 const validId = (id: string) => Types.ObjectId.isValid(id);
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+export type SupplierStatus = "pending_review" | "approved" | "rejected" | "suspended";
 export class SupplierWorkflowError extends Error {
   constructor(message: string, readonly statusCode = 400) { super(message); this.name = "SupplierWorkflowError"; }
 }
@@ -25,7 +26,7 @@ export async function createSupplier(org: string, actor: string, input: CreateSu
   await audit(org, actor, "supplier.created", "supplier", supplier.id, { legalName: supplier.legalName, email: supplier.email }, meta);
   return supplier;
 }
-export async function listSuppliers(org: string, status?: string) {
+export async function listSuppliers(org: string, status?: SupplierStatus) {
   return Supplier.find({ organizationId: org, ...(status ? { status } : {}) }).sort({ createdAt: -1 }).limit(200).lean();
 }
 export async function reviewSupplier(org: string, actor: string, id: string, input: ReviewSupplierInput, meta: Meta) {
@@ -103,7 +104,7 @@ export async function getSupplierQuote(token: string) {
   const supplier = await Supplier.findOne({ _id: invitation.supplierId, organizationId: rfq.organizationId, status: "approved" }).select("displayName");
   if (!supplier) throw new SupplierWorkflowError("Supplier is not eligible to submit a quotation", 403);
   return { rfq: { id: rfq.id, rfqNumber: rfq.rfqNumber, title: rfq.title, description: rfq.description, currency: rfq.currency,
-    submissionDeadline: rfq.submissionDeadline, items: rfq.items.map((item) => ({ id: item.id, description: item.description, quantity: item.quantity, unit: item.unit, specification: item.specification })) },
+    submissionDeadline: rfq.submissionDeadline, items: rfq.items.map((item) => ({ id: item._id.toString(), description: item.description, quantity: item.quantity, unit: item.unit, specification: item.specification })) },
     supplierName: supplier.displayName };
 }
 export async function submitQuotation(input: SubmitQuotationInput, meta: Meta) {
@@ -134,12 +135,12 @@ export async function submitQuotation(input: SubmitQuotationInput, meta: Meta) {
 export async function updateQuotationStatus(org: string, actor: string, rfqId: string, quoteId: string, status: "shortlisted" | "awarded" | "rejected", meta: Meta) {
   if (!validId(rfqId) || !validId(quoteId)) throw new SupplierWorkflowError("Invalid RFQ or quotation identifier", 400);
   const session = await mongoose.startSession();
-  let result: InstanceType<typeof Quotation> | null = null;
+  let result: unknown = null;
   try {
     await session.withTransaction(async () => {
       const rfq = await Rfq.findOne({ _id: rfqId, organizationId: org, status: "closed" }).session(session);
       if (!rfq) throw new SupplierWorkflowError("Close the RFQ before evaluating or awarding quotations", 409);
-      const eligibleStatuses = status === "shortlisted" ? ["submitted"] : ["submitted", "shortlisted"];
+      const eligibleStatuses: Array<"submitted" | "shortlisted"> = status === "shortlisted" ? ["submitted"] : ["submitted", "shortlisted"];
       const quote = await Quotation.findOne({
         _id: quoteId, rfqId, organizationId: org, status: { $in: eligibleStatuses },
       }).session(session);
@@ -178,7 +179,7 @@ export async function updateQuotationStatus(org: string, actor: string, rfqId: s
   } finally {
     await session.endSession();
   }
-  const decided = result as InstanceType<typeof Quotation> | null;
+  const decided = result as { status: "submitted" | "shortlisted" | "awarded" | "rejected" };
   if (!decided) throw new SupplierWorkflowError("Quotation decision could not be completed", 409);
   return decided;
 }

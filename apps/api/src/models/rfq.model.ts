@@ -1,4 +1,4 @@
-import { Schema, model } from "mongoose";
+import { Schema, model, type InferSchemaType } from "mongoose";
 const rfqItemSchema = new Schema({
   description: { type: String, required: true, trim: true, maxlength: 240 },
   quantity: { type: Number, required: true, min: 1, max: 100000 },
@@ -32,4 +32,4 @@ rfqSchema.index({ organizationId: 1, createdAt: -1 });
 rfqSchema.index({ organizationId: 1, status: 1, submissionDeadline: 1 });
 rfqSchema.index({ organizationId: 1, rfqNumber: 1 }, { unique: true });
 rfqSchema.index({ "invitations.tokenHash": 1 }, { sparse: true });
-export const Rfq = model("Rfq", rfqSchema);
+export const Rfq = model<InferSchemaType<typeof rfqSchema>>("Rfq", rfqSchema);

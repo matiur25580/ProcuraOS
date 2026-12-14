@@ -1,4 +1,4 @@
-import { Schema, model } from "mongoose";
+import { Schema, model, type InferSchemaType } from "mongoose";
 
 const schema = new Schema({
  organizationId: { type: Schema.Types.ObjectId, ref: "Organization", required: true },
@@ -34,4 +34,4 @@ schema.index({ organizationId: 1, idempotencyKey: 1 }, {
 });
 schema.index({ organizationId: 1, status: 1, dueDate: 1 });
 schema.index({ organizationId: 1, supplierId: 1, createdAt: -1 });
-export const SupplierPayment = model("SupplierPayment", schema);
+export const SupplierPayment = model<InferSchemaType<typeof schema>>("SupplierPayment", schema);

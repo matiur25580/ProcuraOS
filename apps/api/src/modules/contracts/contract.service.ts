@@ -40,8 +40,9 @@ export async function createContract(org: string, actor: string, input: CreateCo
   const ownerIds = [...new Set([input.ownerUserId, ...input.obligations.flatMap(item => item.ownerUserId ? [item.ownerUserId] : [])])];
   const activeOwners = await Membership.countDocuments({ userId: { $in: ownerIds }, organizationId: org, status: "active" });
   if (activeOwners !== ownerIds.length) throw new ContractWorkflowError("The contract owner and every obligation owner must be active members of this organization", 400);
+  const { purchaseOrderId, ...contractFields } = input;
   const contract = await Contract.create({
-    ...input, organizationId: org, contractNumber: contractNumber(),
+    ...contractFields, ...(purchaseOrderId ? { purchaseOrderId: new Types.ObjectId(purchaseOrderId) } : { purchaseOrderId: null }), organizationId: org, contractNumber: contractNumber(),
     startDate: new Date(input.startDate), endDate: new Date(input.endDate),
     obligations: input.obligations.map(item => ({
       ...item, dueAt: new Date(item.dueAt), ...(item.ownerUserId ? { ownerUserId: item.ownerUserId } : {})

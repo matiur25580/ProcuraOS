@@ -1,4 +1,4 @@
-import { Schema, model } from "mongoose";
+import { Schema, model, type InferSchemaType } from "mongoose";
 const orderItemSchema = new Schema({
   rfqItemId: { type: Schema.Types.ObjectId, required: true }, description: { type: String, required: true, trim: true, maxlength: 240 },
   quantity: { type: Number, required: true, min: 1, max: 100000 }, unit: { type: String, required: true, trim: true, maxlength: 30 },
@@ -24,4 +24,4 @@ purchaseOrderSchema.index({ organizationId: 1, poNumber: 1 }, { unique: true });
 purchaseOrderSchema.index({ organizationId: 1, quotationId: 1 }, { unique: true });
 purchaseOrderSchema.index({ organizationId: 1, status: 1, createdAt: -1 });
 purchaseOrderSchema.index({ organizationId: 1, supplierId: 1, createdAt: -1 });
-export const PurchaseOrder = model("PurchaseOrder", purchaseOrderSchema);
+export const PurchaseOrder = model<InferSchemaType<typeof purchaseOrderSchema>>("PurchaseOrder", purchaseOrderSchema);
