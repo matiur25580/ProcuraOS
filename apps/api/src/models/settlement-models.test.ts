@@ -15,7 +15,7 @@ const payment = new Types.ObjectId();
 const statementLine = new Types.ObjectId();
 const quote = new Types.ObjectId();
 
-function indexNames(model: { schema: { indexes: () => Array<[Record<string, number>, Record<string, unknown>]> } }) {
+function indexNames(model: { schema: { indexes: () => Array<[unknown, unknown]> } }) {
   return model.schema.indexes();
 }
 
@@ -59,7 +59,7 @@ describe("settlement finance models", () => {
       roundingMode: "half_even", rateSource: "manual", quotedAt: new Date("2026-01-01"),
       validUntil: new Date("2026-01-02"), capturedBy: actor,
     });
-    expect(sameCurrency.validateSync()?.quoteCurrency).toBeDefined();
+    expect(sameCurrency.validateSync()?.errors.quoteCurrency).toBeDefined();
 
     const expiredWindow = new FxQuoteSnapshot({
       organizationId: org, baseCurrency: "USD", quoteCurrency: "INR",
@@ -67,7 +67,7 @@ describe("settlement finance models", () => {
       roundingMode: "half_even", rateSource: "manual", quotedAt: new Date("2026-01-02"),
       validUntil: new Date("2026-01-01"), capturedBy: actor,
     });
-    expect(expiredWindow.validateSync()?.validUntil).toBeDefined();
+    expect(expiredWindow.validateSync()?.errors.validUntil).toBeDefined();
   });
 
   it("requires FX evidence only for cross-currency allocations", () => {
@@ -85,7 +85,7 @@ describe("settlement finance models", () => {
       bankPrincipalMinor: 83000, allocationSequence: 2, idempotencyKey: "settle-key-002",
       createdBy: actor,
     });
-    expect(crossCurrency.validateSync()?.fxQuoteSnapshotId).toBeDefined();
+    expect(crossCurrency.validateSync()?.errors.fxQuoteSnapshotId).toBeDefined();
 
     crossCurrency.fxQuoteSnapshotId = quote;
     expect(crossCurrency.validateSync()).toBeUndefined();
