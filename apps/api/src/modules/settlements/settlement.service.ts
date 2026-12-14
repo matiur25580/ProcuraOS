@@ -28,10 +28,7 @@ function calculateAllocation(input: AllocationInput, paymentCurrency: string, ba
 }) {
   if (paymentCurrency === bankCurrency) {
     if (input.fxQuoteSnapshotId) throw new SettlementError("Same-currency allocations must not reference an FX quote");
-    if (input.paymentPrincipalMinor !== input.bankPrincipalMinor) {
-      throw new SettlementError("Same-currency payment and bank principal amounts must match exactly");
-    }
-    return input.bankPrincipalMinor;
+    return input.paymentPrincipalMinor;
   }
   if (!quote) throw new SettlementError("A tenant-owned FX quote snapshot is required for cross-currency allocations");
   if (quote.baseCurrency !== paymentCurrency || quote.quoteCurrency !== bankCurrency) {
@@ -45,9 +42,6 @@ function calculateAllocation(input: AllocationInput, paymentCurrency: string, ba
     rateDenominator: quote.rateDenominator,
     roundingMode: quote.roundingMode,
   });
-  if (converted !== input.bankPrincipalMinor) {
-    throw new SettlementError("Bank principal does not equal the exact FX conversion from the stored quote snapshot");
-  }
   return converted;
 }
 
@@ -186,7 +180,7 @@ export async function createSettlementDraft(org: string, actor: string, input: C
         if (quote && (quote.quotedAt.getTime() > valueDate.getTime() || quote.validUntil.getTime() < valueDate.getTime())) {
           throw new SettlementError("FX quote snapshot must be valid on the settlement value date");
         }
-        const bankPrincipalMinor = calculateAllocation(
+        const convertedPrincipalMinor = calculateAllocation(
           allocation,
           payment.currency,
           input.bankCurrency,
@@ -199,8 +193,8 @@ export async function createSettlementDraft(org: string, actor: string, input: C
           } : undefined,
         );
         convertedAllocations.push({
-          paymentPrincipalMinor: payment.currency === input.bankCurrency ? allocation.paymentPrincipalMinor : bankPrincipalMinor,
-          bankPrincipalMinor,
+          paymentPrincipalMinor: convertedPrincipalMinor,
+          bankPrincipalMinor: allocation.bankPrincipalMinor,
         });
         allocationDocs.push({
           organizationId: org,
@@ -209,7 +203,7 @@ export async function createSettlementDraft(org: string, actor: string, input: C
           paymentCurrency: payment.currency,
           paymentPrincipalMinor: allocation.paymentPrincipalMinor,
           bankCurrency: input.bankCurrency,
-          bankPrincipalMinor,
+          bankPrincipalMinor: allocation.bankPrincipalMinor,
           ...(quote ? { fxQuoteSnapshotId: quote._id } : {}),
           allocationSequence: index + 1,
           idempotencyKey: allocation.idempotencyKey,
