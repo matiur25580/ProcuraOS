@@ -15,7 +15,8 @@ export async function importStatementLine(org: string, actor: string, input: Imp
  let created: InstanceType<typeof BankStatementLine> | null = null;
  try {
   await session.withTransaction(async () => {
-   const docs = await BankStatementLine.create([{ ...input, ...(input.description !== undefined ? { description: input.description } : {}), organizationId: org, transactionDate: new Date(input.transactionDate), importedBy: actor }], { session });
+   const { description, ...lineInput } = input;
+   const docs = await BankStatementLine.create([{ ...lineInput, ...(description !== undefined ? { description } : {}), organizationId: org, transactionDate: new Date(input.transactionDate), importedBy: actor }], { session });
    const line = docs[0];
    if (!line) throw new Error("Statement line import returned no document");
    await writeAudit(org, actor, "bank_statement_line.imported", line.id, { transactionId: line.transactionId, amountMinor: line.amountMinor, currency: line.currency }, meta, session);
