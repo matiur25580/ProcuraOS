@@ -164,6 +164,15 @@ export async function reverseSettlement(org: string, actor: string, id: string, 
       assertReversalSeparation(actor, String(original.createdBy), String(original.confirmedBy));
       const allocations = await SettlementAllocation.find({ organizationId: org, settlementBatchId: original._id }).session(session).lean();
       const fees = await SettlementFeeComponent.find({ organizationId: org, settlementBatchId: original._id }).session(session).lean();
+      // Mark the source as reversed inside this transaction before recalculating
+      // remaining confirmed allocations, so this batch is excluded from the balance.
+      original.status = "reversed";
+      original.reversedBy = new Types.ObjectId(actor);
+      original.reversedAt = new Date();
+      original.reversalReason = normalizedReason;
+      original.version += 1;
+      await original.save({ session });
+
       const paymentIds = [...new Set(allocations.map(item => String(item.supplierPaymentId)))];
       for (const paymentId of paymentIds) {
         const payment = await SupplierPayment.findOne({
@@ -192,12 +201,6 @@ export async function reverseSettlement(org: string, actor: string, id: string, 
           await locked.save({ session });
         }
       }
-      original.status = "reversed";
-      original.reversedBy = new Types.ObjectId(actor);
-      original.reversedAt = new Date();
-      original.reversalReason = normalizedReason;
-      original.version += 1;
-      await original.save({ session });
       const suffix = new Types.ObjectId().toString().slice(-8).toUpperCase();
       const reversalNumber = `${original.batchNumber.slice(0, 60)}-REV-${suffix}`;
       const [reversal] = await SettlementBatch.create([{
