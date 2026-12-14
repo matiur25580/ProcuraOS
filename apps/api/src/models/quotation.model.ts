@@ -1,4 +1,4 @@
-import { Schema, model } from "mongoose";
+import { Schema, model, type InferSchemaType } from "mongoose";
 const quotationItemSchema = new Schema({
   rfqItemId: { type: Schema.Types.ObjectId, required: true },
   unitPriceMinor: { type: Number, required: true, min: 0, max: 1000000000 },
@@ -20,4 +20,4 @@ const quotationSchema = new Schema({
 }, { timestamps: true });
 quotationSchema.index({ organizationId: 1, rfqId: 1, supplierId: 1 }, { unique: true });
 quotationSchema.index({ organizationId: 1, rfqId: 1, status: 1, totalMinor: 1 });
-export const Quotation = model("Quotation", quotationSchema);
+export const Quotation = model<InferSchemaType<typeof quotationSchema>>("Quotation", quotationSchema);
