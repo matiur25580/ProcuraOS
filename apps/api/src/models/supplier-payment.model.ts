@@ -19,6 +19,7 @@ const schema = new Schema({
  recordedBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
  settledBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
  failureReason: { type: String, trim: true, maxlength: 500, default: "" },
+ settlementReservationVersion: { type: Number, required: true, default: 0, min: 0 },
 }, { timestamps: true, optimisticConcurrency: true });
 
 // Multiple allocations per invoice are valid; retries are deduplicated per tenant.
