@@ -15,6 +15,7 @@ const schema = new Schema({
 }, { timestamps: true, strict: "throw", versionKey: false });
 
 schema.index({ organizationId: 1, bankStatementLineId: 1 }, { unique: true });
+schema.index({ organizationId: 1, settlementBatchId: 1 }, { unique: true });
 schema.index({ organizationId: 1, settlementBatchId: 1, createdAt: 1 });
 
 export const SettlementBatchLine = model("SettlementBatchLine", schema);
