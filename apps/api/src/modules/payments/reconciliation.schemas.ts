@@ -9,4 +9,4 @@ export const importStatementLineSchema = z.object({
  reference: z.string().trim().min(3).max(120),
  description: z.string().trim().max(500).optional(),
 }).strict();
-export type ImportStatementLineInput = z.infer<typeof importStatementLineSchema>;
+export type ImportStatementLineInput = z.input<typeof importStatementLineSchema>;
