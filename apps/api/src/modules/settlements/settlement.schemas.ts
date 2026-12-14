@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const objectId = z.string().regex(/^[a-f\\d]{24}$/i);
+const objectId = z.string().regex(/^[a-f0-9]{24}$/i);
 const minorAmount = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 
 const allocationSchema = z.object({
