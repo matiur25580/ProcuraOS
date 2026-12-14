@@ -117,13 +117,21 @@ export async function confirmSettlement(org: string, actor: string, id: string, 
         const activeBatches = await SettlementBatch.find({
           _id: { $in: batchIds.map(value => new Types.ObjectId(value)) }, organizationId: org,
           status: { $in: ["confirmed", "proposed"] },
-        }).select("_id").session(session).lean();
+        }).select("_id status").session(session).lean();
         const activeIds = new Set(activeBatches.map(item => String(item._id)));
         const committed = sumMinorAmounts(paymentAllocations
           .filter(item => activeIds.has(String(item.settlementBatchId)))
           .map(item => item.paymentPrincipalMinor));
         if (committed > payment.amountMinor) throw new SettlementError("Confirmed and proposed allocations exceed a supplier payment amount", 409);
-        if (committed === payment.amountMinor) {
+        // Other proposed batches reserve capacity, but only this confirmation
+        // and already-confirmed batches count toward paid status.
+        const confirmedIds = new Set(activeBatches
+          .filter(item => item.status === "confirmed" || String(item._id) === id)
+          .map(item => String(item._id)));
+        const confirmedCommitted = sumMinorAmounts(paymentAllocations
+          .filter(item => confirmedIds.has(String(item.settlementBatchId)))
+          .map(item => item.paymentPrincipalMinor));
+        if (confirmedCommitted === payment.amountMinor) {
           payment.status = "paid";
           payment.externalReference = `settlement:${snapshot.batch.batchNumber}`;
           payment.paidAt = snapshot.batch.bankValueDate;
