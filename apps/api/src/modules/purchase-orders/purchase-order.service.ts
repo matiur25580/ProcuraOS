@@ -41,7 +41,7 @@ export async function createPurchaseOrderFromAward(org: string, actor: string, i
   const totalMinor = items.reduce((sum, item) => sum + item.quantity * item.unitPriceMinor, 0);
   if (!Number.isSafeInteger(totalMinor) || totalMinor !== quote.totalMinor) throw new PurchaseOrderError("Awarded quotation total failed server verification", 409);
   try {
-    const order = await PurchaseOrder.create({ organizationId: org, poNumber: poNumber(), supplierId: supplier._id, rfqId: rfq._id, quotationId: quote._id, requisitionId: rfq.requisitionId, currency: rfq.currency, items, totalMinor, status: "pending_approval", createdBy: actor });
+    const order = await PurchaseOrder.create({ organizationId: org, poNumber: poNumber(), supplierId: supplier._id, rfqId: rfq._id, quotationId: quote._id, requisitionId: rfq.requisitionId ?? null, currency: rfq.currency, items, totalMinor, status: "pending_approval", createdBy: actor });
     await audit(org, actor, "purchase_order.created_from_award", "purchase_order", order.id, { poNumber: order.poNumber, rfqId: rfq.id, quotationId: quote.id, totalMinor }, meta);
     return order;
   } catch (error) {
@@ -122,7 +122,7 @@ export async function recordPurchaseOrderRevision(org: string, actor: string, id
       const order = await PurchaseOrder.findOne({ _id: id, organizationId: org, status: { $in: ["pending_approval", "approved"] } }).session(session);
       if (!order) throw new PurchaseOrderError("Only an unissued purchase order can be revised", 409);
       const revision = order.revision + 1;
-      order.revisions.push({ revision, reason, changedBy: actor, changedAt: new Date(), snapshot: { status: order.status, totalMinor: order.totalMinor, currency: order.currency, items: order.items.map((item) => ({ id: item.id, description: item.description, quantity: item.quantity, unit: item.unit, unitPriceMinor: item.unitPriceMinor })) } } as never);
+      order.revisions.push({ revision, reason, changedBy: actor, changedAt: new Date(), snapshot: { status: order.status, totalMinor: order.totalMinor, currency: order.currency, items: order.items.map((item) => ({ id: item._id.toString(), description: item.description, quantity: item.quantity, unit: item.unit, unitPriceMinor: item.unitPriceMinor })) } } as never);
       order.revision = revision; order.status = "pending_approval"; order.approvedBy = null; order.approvedAt = null;
       await order.save({ session });
       await audit(org, actor, "purchase_order.revised", "purchase_order", order.id, { poNumber: order.poNumber, revision, reason }, meta, session);
