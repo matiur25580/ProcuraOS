@@ -1,10 +1,10 @@
 # Settlement draft and reconciliation preview API
 
-The settlement draft endpoints create an immutable allocation/fee snapshot inside a mutable draft batch. They do not move money, contact a bank, or mark supplier payments as paid.
+The examples below use the default API prefix `/api/v1`; deployments may configure `API_PREFIX` differently. The settlement draft endpoints create an immutable allocation/fee snapshot inside a mutable draft batch. They do not move money, contact a bank, or mark supplier payments as paid.
 
 ## Create a draft
 
-`POST /api/settlements/drafts`
+`POST /api/v1/settlements/drafts`
 
 Requires an authenticated organization membership with `finance:pay`.
 
@@ -44,7 +44,7 @@ The batch, allocation records, fee components, and append-only audit event are c
 
 ## Read the preview
 
-`GET /api/settlements/:settlementId/preview`
+`GET /api/v1/settlements/:settlementId/preview`
 
 Requires `finance:read`. The identifier is always resolved together with the authenticated organization. The response contains the batch state, allocation-level principal/FX details, fee breakdown, expected bank principal, expected bank debit, variance, and a boolean balance result.
 
