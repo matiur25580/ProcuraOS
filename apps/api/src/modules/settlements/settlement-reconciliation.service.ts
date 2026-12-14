@@ -63,7 +63,11 @@ async function candidatesForLine(org: string, line: {
     bankCurrency: line.currency, bankDebitMinor: line.amountMinor,
     bankValueDate: { $gte: start, $lte: end },
   }).select("_id batchNumber bankDebitMinor bankCurrency bankValueDate bankReference").sort({ bankValueDate: -1 }).limit(20).lean();
-  return batches.map(batch => ({
+  const linkedIds = batches.length ? await SettlementBatchLine.distinct("settlementBatchId", {
+    organizationId: org, settlementBatchId: { $in: batches.map(batch => batch._id) },
+  }) : [];
+  const linked = new Set(linkedIds.map(value => String(value)));
+  return batches.filter(batch => !linked.has(String(batch._id))).map(batch => ({
     settlementId: String(batch._id), batchNumber: batch.batchNumber,
     bankDebitMinor: batch.bankDebitMinor, bankCurrency: batch.bankCurrency,
     bankValueDate: batch.bankValueDate, bankReference: batch.bankReference,
@@ -99,21 +103,24 @@ export async function listSettlementReconciliation(org: string, options: { page:
 }
 
 export async function getSettlementReconciliationSummary(org: string) {
-  const [totalLines, unmatchedLines, matchedLines, confirmedBatches, linkedBatchLines] = await Promise.all([
+  const [totalLines, unmatchedLines, matchedLines, confirmedBatches, linkedBatchIds] = await Promise.all([
     BankStatementLine.countDocuments({ organizationId: org }),
     BankStatementLine.countDocuments({ organizationId: org, status: "unmatched" }),
     BankStatementLine.countDocuments({ organizationId: org, status: "matched" }),
     SettlementBatch.countDocuments({ organizationId: org, status: "confirmed" }),
-    SettlementBatchLine.countDocuments({ organizationId: org }),
+    SettlementBatchLine.distinct("settlementBatchId", { organizationId: org }),
   ]);
-  const unmatchedSettlements = Math.max(0, confirmedBatches - linkedBatchLines);
+  const linkedConfirmed = linkedBatchIds.length ? await SettlementBatch.countDocuments({
+    organizationId: org, status: "confirmed", _id: { $in: linkedBatchIds },
+  }) : 0;
+  const unmatchedSettlements = Math.max(0, confirmedBatches - linkedConfirmed);
   return {
     generatedAt: new Date().toISOString(),
     totalStatementLines: totalLines,
     matchedStatementLines: matchedLines,
     unmatchedStatementLines: unmatchedLines,
     confirmedSettlements: confirmedBatches,
-    reconciledSettlements: linkedBatchLines,
+    reconciledSettlements: linkedConfirmed,
     unmatchedConfirmedSettlements: unmatchedSettlements,
     note: "Counts are tenant-scoped. A manual match is never made automatically.",
   };
