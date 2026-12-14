@@ -1,6 +1,7 @@
 import { Types } from "mongoose";
 import { describe, expect, it } from "vitest";
 import { BankAccount } from "./bank-account.model.js";
+import { BankStatementLine } from "./bank-statement-line.model.js";
 import { FxQuoteSnapshot } from "./fx-quote-snapshot.model.js";
 import { SettlementAllocation } from "./settlement-allocation.model.js";
 import { SettlementBatch } from "./settlement-batch.model.js";
@@ -118,6 +119,28 @@ describe("settlement finance models", () => {
       direction: "debit", amountMinor: 1000, createdBy: actor,
     });
     expect(valid.validateSync()).toBeUndefined();
+  });
+
+
+  it("supports statement direction and tenant-unique settlement matching", () => {
+    const line = new BankStatementLine({
+      organizationId: org, bankAccountLabel: "Operating", transactionId: "TX-001",
+      transactionDate: new Date(), amountMinor: 1000, currency: "USD",
+      reference: "REF-001", importedBy: actor,
+    });
+    expect(line.direction).toBe("debit");
+    expect(line.validateSync()).toBeUndefined();
+    const indexes = indexNames(BankStatementLine);
+    expect(indexes).toContainEqual([
+      { organizationId: 1, matchedSettlementBatchId: 1 },
+      expect.objectContaining({ unique: true, partialFilterExpression: { matchedSettlementBatchId: { $type: "objectId" } } }),
+    ]);
+    const credit = new BankStatementLine({
+      organizationId: org, bankAccountLabel: "Operating", transactionId: "TX-002",
+      transactionDate: new Date(), direction: "credit", amountMinor: 1000,
+      currency: "USD", reference: "REF-002", importedBy: actor,
+    });
+    expect(credit.validateSync()).toBeUndefined();
   });
 
   it("uses tenant-scoped uniqueness for batch numbers and allocation idempotency", () => {
