@@ -37,6 +37,9 @@ describe("statement-to-settlement reconciliation", () => {
     expect(indexes).toContainEqual([
       { organizationId: 1, bankStatementLineId: 1 }, expect.objectContaining({ unique: true }),
     ]);
+    expect(indexes).toContainEqual([
+      { organizationId: 1, settlementBatchId: 1 }, expect.objectContaining({ unique: true }),
+    ]);
     const valid = new SettlementBatchLine({
       organizationId: new Types.ObjectId(), settlementBatchId: new Types.ObjectId(),
       bankStatementLineId: new Types.ObjectId(), direction: "debit", amountMinor: 100,
