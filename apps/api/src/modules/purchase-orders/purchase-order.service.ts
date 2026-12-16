@@ -21,35 +21,99 @@ export async function listPurchaseOrders(org: string) {
   return PurchaseOrder.find({ organizationId: org }).sort({ createdAt: -1 }).limit(200).populate("supplierId", "displayName email country").populate("rfqId", "rfqNumber title").lean();
 }
 export async function createPurchaseOrderFromAward(org: string, actor: string, input: CreatePurchaseOrderInput, meta: Meta) {
-  if (!validId(input.rfqId) || !validId(input.quotationId)) throw new PurchaseOrderError("Invalid RFQ or quotation identifier", 400);
-  const rfq = await Rfq.findOne({ _id: input.rfqId, organizationId: org, status: "awarded" });
-  if (!rfq) throw new PurchaseOrderError("Only an awarded RFQ can generate a purchase order", 409);
-  const quote = await Quotation.findOne({ _id: input.quotationId, organizationId: org, rfqId: rfq._id, status: "awarded" });
-  if (!quote) throw new PurchaseOrderError("The selected quotation is not the awarded quotation for this RFQ", 409);
-  if (quote.currency !== rfq.currency) throw new PurchaseOrderError("Quotation currency does not match the RFQ currency", 409);
-  const supplier = await Supplier.findOne({ _id: quote.supplierId, organizationId: org, status: "approved" }).select("_id");
-  if (!supplier) throw new PurchaseOrderError("Awarded supplier is no longer approved in this organization", 409);
-  if (rfq.requisitionId && !await Requisition.exists({ _id: rfq.requisitionId, organizationId: org, status: "approved" })) throw new PurchaseOrderError("Linked requisition is not approved in this organization", 409);
-  const existing = await PurchaseOrder.findOne({ organizationId: org, quotationId: quote._id });
-  if (existing) return existing;
-  const rfqItems = new Map(rfq.items.map((item) => [item._id.toString(), item]));
-  const items = quote.items.map((line) => {
-    const source = rfqItems.get(line.rfqItemId.toString());
-    if (!source) throw new PurchaseOrderError("Awarded quotation contains an item outside the RFQ", 409);
-    return { rfqItemId: source._id, description: source.description, quantity: source.quantity, unit: source.unit, unitPriceMinor: line.unitPriceMinor, receivedQuantity: 0 };
-  });
-  const totalMinor = items.reduce((sum, item) => sum + item.quantity * item.unitPriceMinor, 0);
-  if (!Number.isSafeInteger(totalMinor) || totalMinor !== quote.totalMinor) throw new PurchaseOrderError("Awarded quotation total failed server verification", 409);
-  try {
-    const order = await PurchaseOrder.create({ organizationId: org, poNumber: poNumber(), supplierId: supplier._id, rfqId: rfq._id, quotationId: quote._id, requisitionId: rfq.requisitionId ?? null, currency: rfq.currency, items, totalMinor, status: "pending_approval", createdBy: actor });
-    await audit(org, actor, "purchase_order.created_from_award", "purchase_order", order.id, { poNumber: order.poNumber, rfqId: rfq.id, quotationId: quote.id, totalMinor }, meta);
-    return order;
-  } catch (error) {
-    const duplicate = await PurchaseOrder.findOne({ organizationId: org, quotationId: quote._id });
-    if (duplicate) return duplicate;
-    throw error;
+  if (!validId(input.rfqId) || !validId(input.quotationId)) {
+    throw new PurchaseOrderError("Invalid RFQ or quotation identifier", 400);
   }
+
+  const session = await mongoose.startSession();
+  let created: InstanceType<typeof PurchaseOrder> | undefined;
+  try {
+    await session.withTransaction(async () => {
+      const rfq = await Rfq.findOne({
+        _id: input.rfqId, organizationId: org, status: "awarded",
+      }).session(session);
+      if (!rfq) throw new PurchaseOrderError("Only an awarded RFQ can generate a purchase order", 409);
+
+      const quote = await Quotation.findOne({
+        _id: input.quotationId, organizationId: org, rfqId: rfq._id, status: "awarded",
+      }).session(session);
+      if (!quote) throw new PurchaseOrderError("The selected quotation is not the awarded quotation for this RFQ", 409);
+      if (quote.currency !== rfq.currency) throw new PurchaseOrderError("Quotation currency does not match the RFQ currency", 409);
+
+      const supplier = await Supplier.findOne({
+        _id: quote.supplierId, organizationId: org, status: "approved",
+      }).select("_id").session(session);
+      if (!supplier) throw new PurchaseOrderError("Awarded supplier is no longer approved in this organization", 409);
+
+      if (rfq.requisitionId && !await Requisition.exists({
+        _id: rfq.requisitionId, organizationId: org, status: "approved",
+      }).session(session)) {
+        throw new PurchaseOrderError("Linked requisition is not approved in this organization", 409);
+      }
+
+      const existing = await PurchaseOrder.findOne({
+        organizationId: org, quotationId: quote._id,
+      }).session(session);
+      if (existing) {
+        created = existing;
+        return;
+      }
+
+      const rfqItems = new Map(rfq.items.map((item) => [item._id.toString(), item]));
+      const items = quote.items.map((line) => {
+        const source = rfqItems.get(line.rfqItemId.toString());
+        if (!source) throw new PurchaseOrderError("Awarded quotation contains an item outside the RFQ", 409);
+        return {
+          rfqItemId: source._id,
+          description: source.description,
+          quantity: source.quantity,
+          unit: source.unit,
+          unitPriceMinor: line.unitPriceMinor,
+          receivedQuantity: 0,
+        };
+      });
+      const totalMinor = items.reduce((sum, item) => sum + item.quantity * item.unitPriceMinor, 0);
+      if (!Number.isSafeInteger(totalMinor) || totalMinor !== quote.totalMinor) {
+        throw new PurchaseOrderError("Awarded quotation total failed server verification", 409);
+      }
+
+      const [order] = await PurchaseOrder.create([{
+        organizationId: org,
+        poNumber: poNumber(),
+        supplierId: supplier._id,
+        rfqId: rfq._id,
+        quotationId: quote._id,
+        requisitionId: rfq.requisitionId ?? null,
+        currency: rfq.currency,
+        items,
+        totalMinor,
+        status: "pending_approval",
+        createdBy: actor,
+      }], { session });
+      if (!order) throw new Error("Purchase order creation returned no document");
+
+      await audit(org, actor, "purchase_order.created_from_award", "purchase_order", order.id, {
+        poNumber: order.poNumber,
+        rfqId: rfq.id,
+        quotationId: quote.id,
+        totalMinor,
+      }, meta, session);
+      created = order;
+    });
+  } catch (error) {
+    if (!(error && typeof error === "object" && "code" in error && error.code === 11000)) throw error;
+  } finally {
+    await session.endSession();
+  }
+
+  if (created) return created;
+  const duplicate = await PurchaseOrder.findOne({
+    organizationId: org, quotationId: new Types.ObjectId(input.quotationId),
+  });
+  if (duplicate) return duplicate;
+  throw new PurchaseOrderError("Purchase order could not be created from the awarded quotation", 409);
 }
+
 export async function approvePurchaseOrder(org: string, actor: string, id: string, meta: Meta) {
   if (!validId(id)) throw new PurchaseOrderError("Invalid purchase order identifier", 400);
   const session = await mongoose.startSession();
