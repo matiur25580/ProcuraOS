@@ -7,7 +7,7 @@ import { Membership } from "../../models/membership.model.js";
 import { Organization } from "../../models/organization.model.js";
 import { Requisition } from "../../models/requisition.model.js";
 import { User } from "../../models/user.model.js";
-import { decideRequisition, submitRequisition } from "./requisition.service.js";
+import { cancelRequisition, createRequisition, decideRequisition, submitRequisition, updateRequisition } from "./requisition.service.js";
 
 let replicaSet: MongoMemoryReplSet;
 const metadata = { ipAddress: "127.0.0.1", userAgent: "ProcuraOS requisition integration test" };
@@ -59,6 +59,99 @@ afterAll(async () => {
   await mongoose.disconnect();
   await replicaSet.stop();
 });
+
+  it("creates a requisition and its audit event in one transaction", async () => {
+    const fixture = await createFixture("create-atomic-success");
+    const created = await createRequisition(
+      fixture.organization.id,
+      fixture.requesterId.toString(),
+      {
+        title: "New lab equipment",
+        department: "Engineering",
+        costCenter: "ENG-OPS",
+        justification: "Replace obsolete lab equipment.",
+        neededBy: "2027-08-15T00:00:00.000Z",
+        currency: "USD",
+        items: [{ description: "Calibration instrument", quantity: 1, unit: "each", unitPriceMinor: 15000 }],
+        approverIds: [fixture.approverId.toString()],
+      },
+      metadata,
+    );
+
+    expect(created.status).toBe("draft");
+    expect(await AuditEvent.countDocuments({
+      organizationId: fixture.organization._id,
+      action: "requisition.created",
+      targetId: created.id,
+    })).toBe(1);
+  });
+
+  it("rolls back requisition creation when its audit write fails", async () => {
+    const fixture = await createFixture("create-atomic-rollback");
+    vi.spyOn(AuditEvent, "create").mockRejectedValueOnce(new Error("audit storage unavailable"));
+
+    await expect(createRequisition(
+      fixture.organization.id,
+      fixture.requesterId.toString(),
+      {
+        title: "Audit rollback request",
+        department: "Engineering",
+        costCenter: "ENG-OPS",
+        justification: "Verify atomic requisition creation.",
+        neededBy: "2027-08-15T00:00:00.000Z",
+        currency: "USD",
+        items: [{ description: "Calibration instrument", quantity: 1, unit: "each", unitPriceMinor: 15000 }],
+        approverIds: [fixture.approverId.toString()],
+      },
+      metadata,
+    )).rejects.toThrow("audit storage unavailable");
+
+    expect(await Requisition.countDocuments({
+      organizationId: fixture.organization._id,
+      title: "Audit rollback request",
+    })).toBe(0);
+    expect(await AuditEvent.countDocuments({
+      organizationId: fixture.organization._id,
+      action: "requisition.created",
+    })).toBe(0);
+  });
+
+  it("rolls back draft edits when their audit write fails", async () => {
+    const fixture = await createFixture("update-atomic-rollback");
+    vi.spyOn(AuditEvent, "create").mockRejectedValueOnce(new Error("audit storage unavailable"));
+
+    await expect(updateRequisition(
+      fixture.organization.id,
+      fixture.requesterId.toString(),
+      fixture.requisition.id,
+      { title: "Changed title" },
+      metadata,
+    )).rejects.toThrow("audit storage unavailable");
+
+    expect((await Requisition.findById(fixture.requisition.id))?.title).toBe("Engineering laptop replacement");
+    expect(await AuditEvent.countDocuments({
+      organizationId: fixture.organization._id,
+      action: "requisition.updated",
+    })).toBe(0);
+  });
+
+  it("rolls back draft cancellation when its audit write fails", async () => {
+    const fixture = await createFixture("cancel-atomic-rollback");
+    vi.spyOn(AuditEvent, "create").mockRejectedValueOnce(new Error("audit storage unavailable"));
+
+    await expect(cancelRequisition(
+      fixture.organization.id,
+      fixture.requesterId.toString(),
+      fixture.requisition.id,
+      metadata,
+    )).rejects.toThrow("audit storage unavailable");
+
+    expect((await Requisition.findById(fixture.requisition.id))?.status).toBe("draft");
+    expect(await AuditEvent.countDocuments({
+      organizationId: fixture.organization._id,
+      action: "requisition.cancelled",
+    })).toBe(0);
+  });
 
 describe("requisition approval and budget transaction integration", () => {
   it("reserves budget, submits the requisition and writes audit together", async () => {
