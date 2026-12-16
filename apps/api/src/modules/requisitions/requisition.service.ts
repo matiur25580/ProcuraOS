@@ -32,18 +32,25 @@ function calculateTotal(items: CreateRequisitionInput["items"]) {
   return total;
 }
 
-async function validateApprovers(organizationId: string, requesterId: string, approverIds: string[]) {
+async function validateApprovers(organizationId: string, requesterId: string, approverIds: string[], session?: mongoose.ClientSession) {
   const unique = [...new Set(approverIds)];
   if (unique.length !== approverIds.length) throw new RequisitionError("Approval chain cannot contain duplicate approvers", 400);
   if (unique.includes(requesterId)) throw new RequisitionError("Requester cannot approve their own requisition", 400);
-  const memberships = await Membership.find({
+
+  const membershipQuery = Membership.find({
     organizationId, userId: { $in: unique }, status: "active",
-  }).select("userId role").lean();
+  }).select("userId role");
+  if (session) membershipQuery.session(session);
+  const memberships = await membershipQuery.lean();
+
   if (memberships.length !== unique.length) throw new RequisitionError("Every approver must be an active member of this organization", 400);
   if (memberships.some((member) => !["owner", "admin", "procurement_manager", "finance_manager"].includes(member.role))) {
     throw new RequisitionError("Approval steps must be assigned to an organization owner, administrator, procurement manager or finance manager", 400);
   }
-  const users = await User.find({ _id: { $in: unique }, status: "active" }).select("_id").lean();
+
+  const userQuery = User.find({ _id: { $in: unique }, status: "active" }).select("_id");
+  if (session) userQuery.session(session);
+  const users = await userQuery.lean();
   if (users.length !== unique.length) throw new RequisitionError("An approver account is unavailable", 400);
 }
 
@@ -61,13 +68,37 @@ function normalizeInput(input: CreateRequisitionInput) {
 }
 
 export async function createRequisition(organizationId: string, requesterId: string, input: CreateRequisitionInput, meta: AuditMeta) {
-  await validateApprovers(organizationId, requesterId, input.approverIds);
   const normalized = normalizeInput(input);
-  const requisition = await Requisition.create({
-    organizationId, requesterId, ...normalized, totalMinor: calculateTotal(input.items), status: "draft",
-  });
-  await audit(organizationId, requesterId, "requisition.created", requisition.id, { totalMinor: requisition.totalMinor, currency: requisition.currency }, meta);
-  return getRequisition(organizationId, requisition.id);
+  const totalMinor = calculateTotal(input.items);
+  const session = await mongoose.startSession();
+  let requisitionId: string | undefined;
+  try {
+    await session.withTransaction(async () => {
+      await validateApprovers(organizationId, requesterId, input.approverIds, session);
+      const [requisition] = await Requisition.create([{
+        organizationId,
+        requesterId,
+        ...normalized,
+        totalMinor,
+        status: "draft",
+      }], { session });
+      if (!requisition) throw new Error("Requisition creation returned no document");
+      await audit(
+        organizationId,
+        requesterId,
+        "requisition.created",
+        requisition.id,
+        { totalMinor: requisition.totalMinor, currency: requisition.currency },
+        meta,
+        session,
+      );
+      requisitionId = requisition.id;
+    });
+  } finally {
+    await session.endSession();
+  }
+  if (!requisitionId) throw new Error("Requisition transaction completed without a record");
+  return getRequisition(organizationId, requisitionId);
 }
 
 export async function listRequisitions(organizationId: string, userId: string, role: string, status?: string) {
@@ -119,24 +150,47 @@ export async function getRequisition(organizationId: string, requisitionId: stri
 
 export async function updateRequisition(organizationId: string, requesterId: string, requisitionId: string, changes: UpdateRequisitionInput, meta: AuditMeta) {
   if (!validId(requisitionId)) throw new RequisitionError("Invalid requisition identifier", 400);
-  const requisition = await Requisition.findOne({ _id: requisitionId, organizationId, requesterId });
-  if (!requisition) throw new RequisitionError("Draft requisition was not found", 404);
-  if (requisition.status !== "draft") throw new RequisitionError("Only draft requisitions can be edited", 409);
-  const merged = {
-    title: changes.title ?? requisition.title,
-    department: changes.department ?? requisition.department,
-    costCenter: changes.costCenter ?? requisition.costCenter,
-    justification: changes.justification ?? requisition.justification,
-    neededBy: changes.neededBy ? new Date(changes.neededBy) : requisition.neededBy,
-    currency: changes.currency?.toUpperCase() ?? requisition.currency,
-    items: changes.items ?? requisition.items.map((item) => ({ description: item.description, quantity: item.quantity, unit: item.unit, unitPriceMinor: item.unitPriceMinor })),
-    approverIds: changes.approverIds ?? requisition.approverIds.map((id) => id.toString()),
-  };
-  await validateApprovers(organizationId, requesterId, merged.approverIds);
-  requisition.set({ ...merged, totalMinor: calculateTotal(merged.items) });
-  await requisition.save();
-  await audit(organizationId, requesterId, "requisition.updated", requisition.id, { totalMinor: requisition.totalMinor }, meta);
-  return getRequisition(organizationId, requisition.id);
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      const requisition = await Requisition.findOne({
+        _id: requisitionId, organizationId, requesterId,
+      }).session(session);
+      if (!requisition) throw new RequisitionError("Draft requisition was not found", 404);
+      if (requisition.status !== "draft") throw new RequisitionError("Only draft requisitions can be edited", 409);
+
+      const merged = {
+        title: changes.title ?? requisition.title,
+        department: changes.department ?? requisition.department,
+        costCenter: changes.costCenter ?? requisition.costCenter,
+        justification: changes.justification ?? requisition.justification,
+        neededBy: changes.neededBy ? new Date(changes.neededBy) : requisition.neededBy,
+        currency: changes.currency?.toUpperCase() ?? requisition.currency,
+        items: changes.items ?? requisition.items.map((item) => ({
+          description: item.description,
+          quantity: item.quantity,
+          unit: item.unit,
+          unitPriceMinor: item.unitPriceMinor,
+        })),
+        approverIds: changes.approverIds ?? requisition.approverIds.map((id) => id.toString()),
+      };
+      await validateApprovers(organizationId, requesterId, merged.approverIds, session);
+      requisition.set({ ...merged, totalMinor: calculateTotal(merged.items) });
+      await requisition.save({ session });
+      await audit(
+        organizationId,
+        requesterId,
+        "requisition.updated",
+        requisition.id,
+        { totalMinor: requisition.totalMinor },
+        meta,
+        session,
+      );
+    });
+  } finally {
+    await session.endSession();
+  }
+  return getRequisition(organizationId, requisitionId);
 }
 
 export async function submitRequisition(organizationId: string, requesterId: string, requisitionId: string, meta: AuditMeta) {
@@ -258,14 +312,29 @@ export async function decideRequisition(organizationId: string, approverId: stri
 
 export async function cancelRequisition(organizationId: string, requesterId: string, requisitionId: string, meta: AuditMeta) {
   if (!validId(requisitionId)) throw new RequisitionError("Invalid requisition identifier", 400);
-  const result = await Requisition.findOneAndUpdate(
-    { _id: requisitionId, organizationId, requesterId, status: "draft" },
-    { $set: { status: "cancelled", decidedAt: new Date() } },
-    { new: true },
-  );
-  if (!result) throw new RequisitionError("Only your own draft requisitions can be cancelled", 409);
-  await audit(organizationId, requesterId, "requisition.cancelled", result.id, {}, meta);
-  return getRequisition(organizationId, result.id);
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      const result = await Requisition.findOneAndUpdate(
+        { _id: requisitionId, organizationId, requesterId, status: "draft" },
+        { $set: { status: "cancelled", decidedAt: new Date() } },
+        { new: true, session },
+      );
+      if (!result) throw new RequisitionError("Only your own draft requisitions can be cancelled", 409);
+      await audit(
+        organizationId,
+        requesterId,
+        "requisition.cancelled",
+        result.id,
+        {},
+        meta,
+        session,
+      );
+    });
+  } finally {
+    await session.endSession();
+  }
+  return getRequisition(organizationId, requisitionId);
 }
 
 export async function listBudgets(organizationId: string) {
