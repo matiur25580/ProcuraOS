@@ -294,15 +294,16 @@ The API prefix is configurable through `API_PREFIX` (the example is `/api/v1`). 
 | Manual bank statement reconciliation and payment ageing | Implemented |
 | Partial payments and payment allocations | Implemented |
 | Contract lifecycle and obligation tracking | Implemented |
-| Fees, split bank settlements and FX handling | Planned |
+| Fees, split bank settlements and FX handling | Implemented; settlement-level FX snapshots, fee components and bank-debit reconciliation are covered by integration tests |
 | Bank statement CSV ingestion and supported bank integrations | Planned |
 | Supplier delivery integrations and notifications | Planned |
 | AI-assisted procurement insights with human oversight | Planned |
-| Expanded integration testing, observability and production deployment | Planned |
+| Atomic business-write and audit-event persistence | Implemented for requisition create/update/cancel and purchase-order creation/approval/issue/receipt/revision; additional domains remain under review |
+| Expanded integration testing, observability and production deployment | In progress; transaction rollback/race tests cover key procurement and finance workflows |
 
 ## Contributing
 
-Contributions should preserve the modular domain boundaries, tenant isolation, least-privilege authorization, money/currency invariants and auditability. Add or update tests and the relevant workflow documentation alongside behavior changes. Do not include secrets, production data or confidential supplier documents in issues or pull requests.
+Business mutations that emit audit events must persist both records in the same MongoDB transaction. Transactional workflows require a replica-set or sharded MongoDB deployment; standalone MongoDB is not supported for those paths. Contributions should preserve the modular domain boundaries, tenant isolation, least-privilege authorization, money/currency invariants and auditability. Add or update tests and the relevant workflow documentation alongside behavior changes. Do not include secrets, production data or confidential supplier documents in issues or pull requests.
 
 ## License
 
